@@ -178,8 +178,11 @@ export async function resolveProxyUrl(host) {
             if (typeof resolved === 'string' && resolved.trim()) {
                 return resolved.trim();
             }
-        } catch {
-            // 系统代理查询失败时直连。
+        } catch (error) {
+            if (error?.name === 'AbortError') {
+                throw error;
+            }
+            return '';
         }
     }
     return '';
@@ -245,10 +248,12 @@ export async function fetchYoutubePoTokenViaBrowser({
                             visitorData = String(body.context.client.visitorData);
                         }
                     }
-                } catch {
-                    // 忽略非 JSON 请求体。
+                } catch (parseError) {
+                    if (!(parseError instanceof SyntaxError)) {
+                        throw parseError;
+                    }
                 }
-                req.continue().catch(() => {});
+                req.continue().catch((continueError) => continueError);
             });
 
             await page.goto('https://www.youtube.com/embed/jNQXAC9IVRw?autoplay=0', {
@@ -271,11 +276,14 @@ export async function fetchYoutubePoTokenViaBrowser({
                 return cachedPoSession;
             }
             return null;
-        } catch {
+        } catch (error) {
+            if (error?.name === 'AbortError') {
+                throw error;
+            }
             return null;
         } finally {
             if (browser) {
-                await browser.close().catch(() => {});
+                await browser.close().catch((closeError) => closeError);
             }
             inFlightPoToken = null;
         }
@@ -322,8 +330,11 @@ export async function getYoutubeClient(host, { withPoToken = false, store = null
             });
             try {
                 await cachedInnertube.session.signIn(savedTokens);
-            } catch {
-                // 令牌失效时不阻断公开内容访问。
+            } catch (authError) {
+                if (authError?.name === 'TypeError') {
+                    throw authError;
+                }
+                signedInLoaded = false;
             }
         }
     }
@@ -481,8 +492,10 @@ export async function searchYoutube(query, kind = 'song', host) {
                 }
             }
         }
-    } catch {
-        // Music 搜索失败时回退普通视频搜索。
+    } catch (musicSearchError) {
+        if (musicSearchError?.name === 'AbortError') {
+            throw musicSearchError;
+        }
     }
 
     if (tracks.length === 0 && (kind === 'song' || kind === 'album')) {
@@ -552,7 +565,8 @@ export async function resolveYoutubePlayback(videoId, qualityId = 'hq', host, st
                 let format;
                 try {
                     format = info.chooseFormat(formatOptions);
-                } catch {
+                } catch (formatError) {
+                    lastError = formatError;
                     format = info.chooseFormat({ type: 'audio', quality: qualityPref, format: 'any' });
                 }
                 const url = format?.decipher ? await format.decipher(yt.session.player) : format?.url;
@@ -616,7 +630,10 @@ export async function getYoutubeDescription(videoId, host) {
             description: String(basic.short_description || ''),
             durationMs: parseYoutubeDurationMs(basic.duration),
         };
-    } catch {
+    } catch (error) {
+        if (error?.name === 'AbortError') {
+            throw error;
+        }
         return { description: '', durationMs: 0 };
     }
 }
@@ -655,7 +672,10 @@ export async function getYoutubeLyrics(videoId, host) {
             offsetMs: 0,
             lines,
         };
-    } catch {
+    } catch (error) {
+        if (error?.name === 'AbortError') {
+            throw error;
+        }
         return null;
     }
 }

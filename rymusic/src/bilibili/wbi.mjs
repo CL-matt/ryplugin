@@ -187,13 +187,14 @@ export async function ensureAnonymousSession(
         return;
     }
 
+    const errors = [];
     try {
         const homeRes = await fetchImpl(BILIBILI_REFERER, {
             headers: { 'User-Agent': userAgent },
         });
         mergeSessionCookies(parseSetCookiePairs(extractResponseSetCookies(homeRes)));
-    } catch {
-        // 首页失败时继续尝试 spi 与 GenWebTicket 补齐。
+    } catch (error) {
+        errors.push(error);
     }
 
     try {
@@ -214,15 +215,16 @@ export async function ensureAnonymousSession(
             }
             mergeSessionCookies(updates);
         }
-    } catch {
-        // spi 失败时不阻断后续票据生成。
+    } catch (error) {
+        errors.push(error);
     }
 
     try {
         await generateBiliTicket(fetchImpl, userAgent, csrf);
-    } catch {
-        // 票据接口不可用时保留已有 Cookie，后续 412 可触发无头浏览器补救。
+    } catch (error) {
+        errors.push(error);
     }
+    return errors;
 }
 
 export async function refreshSessionViaBrowser(

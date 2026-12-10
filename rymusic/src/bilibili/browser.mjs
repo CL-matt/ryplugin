@@ -147,7 +147,14 @@ export async function fetchBilibiliCookiesViaBrowser({
             return result;
         } finally {
             if (browser) {
-                await browser.close().catch(() => {});
+                try {
+                    await browser.close();
+                } catch (closeError) {
+                    // 浏览器进程可能已提前退出，仅在非连接关闭类错误时保留状态。
+                    if (closeError && closeError.name === 'TypeError') {
+                        throw closeError;
+                    }
+                }
             }
             inFlightCookieFetch = null;
         }

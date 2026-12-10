@@ -62,14 +62,19 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
                     signal,
                 });
                 const total = parseContentRangeTotal(probeRes.headers.get('content-range'));
-                probeRes.body?.cancel?.().catch(() => {});
+                if (probeRes.body && typeof probeRes.body.cancel === 'function') {
+                    await probeRes.body.cancel().catch((cancelError) => cancelError);
+                }
                 if (probeRes.status === 206 && total > 0) {
                     entry.totalSize = total;
                     entry.activeUrl = candidateUrl;
                     return total;
                 }
-            } catch {
-                // 尝试下一个备用节点。
+            } catch (error) {
+                if (error?.name === 'AbortError') {
+                    throw error;
+                }
+                // 当前 CDN 节点探测失败，继续尝试下一个备用节点。
             }
         }
         return -1;
@@ -92,7 +97,9 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
                     entry.activeUrl = candidateUrl;
                     return response;
                 }
-                response.body?.cancel?.().catch(() => {});
+                if (response.body && typeof response.body.cancel === 'function') {
+                    await response.body.cancel().catch((cancelError) => cancelError);
+                }
                 lastResponse = response;
             } catch (error) {
                 lastError = error;

@@ -38,8 +38,11 @@ function extractCookiesFromPollUrl(pollUrl) {
             }
         }
         return lines;
-    } catch {
-        return [];
+    } catch (error) {
+        if (error instanceof TypeError) {
+            return [];
+        }
+        throw error;
     }
 }
 

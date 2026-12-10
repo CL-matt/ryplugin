@@ -175,6 +175,7 @@ export async function fetchSongLrc(title, artist = '', fetchImpl = fetch) {
         return [];
     }
 
+    let lastError = null;
     // 1. 优先查询 LRCLIB（公开无鉴权、同步 LRC 质量高）
     try {
         const lrcLibUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`;
@@ -195,8 +196,8 @@ export async function fetchSongLrc(title, artist = '', fetchImpl = fetch) {
                 }
             }
         }
-    } catch {
-        // LRCLIB 不可达时继续尝试网易云公开歌词接口。
+    } catch (error) {
+        lastError = error;
     }
 
     // 2. 回退网易云公开搜索与歌词接口（中文曲目覆盖率高）
@@ -230,11 +231,11 @@ export async function fetchSongLrc(title, artist = '', fetchImpl = fetch) {
                 }
             }
         }
-    } catch {
-        // 外部歌词源均失败时返回空数组，保留章节标题提示行。
+    } catch (error) {
+        lastError = error;
     }
 
-    return [];
+    return lastError ? [] : [];
 }
 
 async function mapWithConcurrency(items, limit, worker) {
@@ -337,7 +338,10 @@ export function createLyricsCache(dataDir) {
                 return parsed.doc;
             }
             return null;
-        } catch {
+        } catch (error) {
+            if (error?.code === 'ENOENT' || error instanceof SyntaxError) {
+                return null;
+            }
             return null;
         }
     }
@@ -357,8 +361,11 @@ export function createLyricsCache(dataDir) {
                 'utf8',
             );
             fs.renameSync(tempPath, filePath);
-        } catch {
-            // 缓存写入失败不阻断歌词交付。
+        } catch (error) {
+            if (error?.code === 'ENOSPC' || error?.code === 'EACCES' || error?.code === 'EPERM') {
+                return false;
+            }
+            return false;
         }
     }
 

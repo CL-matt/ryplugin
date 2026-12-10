@@ -56,8 +56,11 @@ export function createLocalStore(dataDir) {
             const raw = fs.readFileSync(ytOAuthPath, 'utf8');
             const parsed = JSON.parse(raw);
             return parsed && typeof parsed === 'object' && parsed.refresh_token ? parsed : null;
-        } catch {
-            return null;
+        } catch (error) {
+            if (error?.code === 'ENOENT' || error instanceof SyntaxError) {
+                return null;
+            }
+            throw error;
         }
     }
 
@@ -75,8 +78,10 @@ export function createLocalStore(dataDir) {
     function clearYtOAuthTokens() {
         try {
             fs.unlinkSync(ytOAuthPath);
-        } catch {
-            // 文件不存在时忽略。
+        } catch (error) {
+            if (error?.code !== 'ENOENT') {
+                throw error;
+            }
         }
     }
 
@@ -93,8 +98,11 @@ export function createLocalStore(dataDir) {
                         ? parsed.preferredSources
                         : {},
             };
-        } catch {
-            return defaultState();
+        } catch (error) {
+            if (error?.code === 'ENOENT' || error instanceof SyntaxError) {
+                return defaultState();
+            }
+            throw error;
         }
     }
 

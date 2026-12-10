@@ -218,8 +218,10 @@ export function create(host, options = {}) {
         if (savedPreferred && qualityId !== 'yt-first') {
             try {
                 return await playTargetId(savedPreferred.targetId, qualityId);
-            } catch {
-                // 已绑定的版本失效时继续走自动检索。
+            } catch (preferredError) {
+                if (preferredError?.name === 'AbortError') {
+                    throw preferredError;
+                }
             }
         }
 
@@ -653,8 +655,10 @@ export function create(host, options = {}) {
                     ]);
                     description = String(detail?.[0]?.description || '');
                     durationMs = durationMs || Number(detail?.[0]?.duration) || 0;
-                } catch {
-                    // 详情拉取失败时继续回退字幕接口。
+                } catch (detailError) {
+                    if (detailError?.name === 'AbortError') {
+                        throw detailError;
+                    }
                 }
             }
             const compiled = await buildCompilationLyrics(description, durationMs, lrcOptions);
@@ -724,8 +728,10 @@ export function create(host, options = {}) {
             try {
                 const page = await bili.dispatchNative('userPlaylists', [ownerUid]);
                 biliPlaylists = (page?.items || []).map(adaptBiliEntity);
-            } catch {
-                // 未登录或 B 站收藏夹拉取失败时仍返回本地跨平台歌单。
+            } catch (biliPlaylistError) {
+                if (biliPlaylistError?.name === 'AbortError') {
+                    throw biliPlaylistError;
+                }
             }
             const items = [...localPlaylists, ...biliPlaylists];
             return makePage(items, 0, items.length, items.length);
