@@ -4,7 +4,7 @@
     "id": "rymusic",
     "version": "0.5.1",
     "kind": "third-party",
-    "publisher": "ryplugin",
+    "publisher": "ranrylios",
     "requiresClient": ">=0.4.0",
     "requiresHost": ">=2.0 <3.0",
     "requiresHostFeatures": {

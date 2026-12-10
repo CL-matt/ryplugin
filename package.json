@@ -3,6 +3,7 @@
     "version": "0.1.0",
     "private": true,
     "type": "module",
+    "author": "ranrylios",
     "license": "MIT",
     "scripts": {
         "build": "node scripts/build-plugin.mjs rymusic",
