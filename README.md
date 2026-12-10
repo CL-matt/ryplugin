@@ -1,6 +1,12 @@
 # ryplugin
 
-`ryplugin` 是面向 `Rhine-Music-Database` 的第三方音源插件独立仓库，用于在不修改主仓 Core-Only 源码的前提下开发、测试并打包 `.rhineplugin` 格式的音源插件。
+`ryplugin` 是面向 `Rhine-Music-Database` 的独立第三方社区音源插件仓库，与 `Rhine-Music-Database` 官方项目无隶属关系。本仓库用于开发、测试并打包 `.rhineplugin` 格式插件，不修改主仓 Core-Only 源码，且插件 ID（`rymusic`）可与官方市场其他插件共存。
+
+## 快速安装（普通用户，无需 Node.js）
+
+1. 前往本仓库的 **GitHub Releases** 页面，下载最新版本的 `rymusic-x.y.z.rhineplugin`（可按附带的 `.sha256` 文件校验完整性）。
+2. 打开 `Rhine-Music-Database` 桌面客户端，进入插件管理界面，选择 **导入本地插件** 并选中刚下载的 `.rhineplugin` 文件启用。
+3. 进入 **设置** -> **音乐来源**，切换为 **B站 & YouTube** 即可开始使用（同一页面下方可切换无头浏览器偏好）。
 
 ## 插件说明
 
@@ -12,9 +18,12 @@
 
 ```text
 ryplugin/
+├── LICENSE                         # MIT 开源协议
 ├── package.json                    # 依赖与构建/测试脚本
+├── .github/workflows/
+│   └── release.yml                 # 打 v* 标签时自动测试、打包并发布 GitHub Release
 ├── scripts/
-│   └── build-plugin.mjs            # esbuild 单文件捆绑、manifest 哈希回写与 .rhineplugin 打包校验
+│   └── build-plugin.mjs            # esbuild 单文件捆绑、manifest 哈希回写与 .rhineplugin/.sha256 打包校验
 ├── rymusic/
 │   ├── manifest.json               # B 站 + YouTube 聚合插件清单（schemaVersion: 2, apiVersion: 2.1）
 │   ├── src/
@@ -30,12 +39,11 @@ ryplugin/
 └── dist/                           # 构建与打包输出目录（不纳入版本控制）
 ```
 
-## 环境要求
+## 开发者本地构建与打包
 
+环境要求：
 - Node.js 18 及以上版本（推荐 Node.js 22+）。
-- 同级目录存在 `Rhine-Music-Database` 源码目录（`../Rhine-Music-Database`），打包与测试脚本会引用其中的 `MusicBridge/plugin-package.cjs` 与 `MusicBridge/plugins/sdk/models.cjs` 执行规范校验。
-
-## 安装依赖、测试与打包
+- 同级目录存在 `Rhine-Music-Database` 源码目录（`../Rhine-Music-Database`），或通过环境变量 `RHINE_ROOT` 指定其路径；打包与测试脚本会引用其中的 `MusicBridge/plugin-package.cjs` 与 `MusicBridge/plugins/sdk/models.cjs` 执行规范校验。
 
 在 `ryplugin` 根目录执行以下命令：
 
@@ -43,19 +51,19 @@ ryplugin/
 npm install
 ```
 
-运行全部单元测试（同时覆盖 `bilibili` 与 `rymusic` 全部核心功能与 `models.cjs` 校验）：
+运行全部单元测试（同时覆盖 `rymusic` 聚合逻辑与 B 站子模块）：
 
 ```powershell
 npm test
 ```
 
-打包 B 站 + YouTube 聚合插件（输出 `dist/rymusic-0.5.1.rhineplugin`）：
+打包 B 站 + YouTube 聚合插件（输出 `dist/rymusic-0.5.1.rhineplugin` 与 `dist/rymusic-0.5.1.rhineplugin.sha256`）：
 
 ```powershell
 npm run build
 ```
 
-构建脚本会自动完成单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、静态依赖图检查及 ZIP32 包回读校验。
+构建脚本会自动完成单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、静态依赖图检查、ZIP32 包回读校验与 `.sha256` 校验文件生成。推送 `v*` 标签（如 `git tag v0.5.1`）后，GitHub Actions 会自动执行测试、打包并发布 Release。
 
 ## 在 Rhine-Music-Database 中安装与使用
 
@@ -80,3 +88,9 @@ npm run build
 - **B 站防盗链与闭区间 Range 代理**：`Rhine-Music-Database` 媒体传输层不向插件开放自定义 `Referer` 请求头，且 B 站部分 CDN 节点会拒绝无 `Range` 或开放式 `Range: bytes=0-` 并返回 HTTP 403。插件在 `MusicBridge` Worker 进程内维护模块级单例 HTTP 代理（监听 `127.0.0.1` 随机端口并调用 `server.unref()`），自动补齐 `Referer` 与 `User-Agent`，对开放式 `Range` 先以 `bytes=0-0` 探测总长度再改写为闭区间 `bytes=<start>-<total-1>`，并补齐 `.m4a`/`.flac`/`.mp4` 扩展名与 `Content-Type`，同时支持主/备用 CDN 节点切换，兼容 Windows/Linux FFmpeg 与 macOS AVPlayer。
 - **macOS YouTube 音频兼容**：macOS 平台（AVPlayer 原生不支持 WebM/Opus）下自动优先筛选 YouTube 的 `mp4/m4a`（AAC）音频流。
 - **无头浏览器探测与风控处理**：B 站请求默认补齐首页 `b_nut`、`buvid3`/`buvid4`、`GenWebTicket`（`bili_ticket`）与空间接口 `dm_img_*` 参数，遇到 HTTP 412 时按需拉起无头浏览器取 Cookie 后立即关闭；YouTube 遇到风控时按需拉起无头浏览器提取 PO Token。默认探测顺序为 Windows 优先 Edge、macOS/Linux 优先 Chrome，可在客户端 **设置** -> **音乐来源** 中切换，或通过环境变量 `RHINE_BROWSER_EXECUTABLE` 指定自定义浏览器路径。
+
+## 独立声明与免责声明
+
+- 本项目为独立社区第三方插件，与 `Rhine-Music-Database` 官方及 B 站、YouTube、网易云音乐、QQ 音乐均无任何隶属或授权关系。
+- 插件仅在本地客户端调用各平台公开接口与用户自主授权的会话，不存储、不中转、不分发任何受版权保护的音视频文件；所有登录凭据与本地歌单数据均保存在用户本机。
+- 请遵守各内容平台的服务条款与当地法律法规，仅限个人学习与合理试听使用。本项目按 [LICENSE](LICENSE)（MIT 协议）开源。

@@ -1,0 +1,57 @@
+name: Release rymusic Plugin
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ryplugin
+        uses: actions/checkout@v4
+        with:
+          path: ryplugin
+
+      - name: Checkout Rhine-Music-Database SDK
+        uses: actions/checkout@v4
+        with:
+          repository: Rhine-Music-Database/Rhine-Music-Database
+          path: Rhine-Music-Database
+          sparse-checkout: |
+            MusicBridge/plugin-package.cjs
+            MusicBridge/core/plugin-archive.cjs
+            MusicBridge/plugins/sdk
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        working-directory: ryplugin
+        run: npm ci
+
+      - name: Run unit tests
+        working-directory: ryplugin
+        run: npm test
+
+      - name: Build and verify .rhineplugin package
+        working-directory: ryplugin
+        env:
+          RHINE_ROOT: ${{ github.workspace }}/Rhine-Music-Database
+        run: npm run build
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ryplugin/dist/rymusic-*.rhineplugin
+            ryplugin/dist/rymusic-*.rhineplugin.sha256
+          generate_release_notes: true

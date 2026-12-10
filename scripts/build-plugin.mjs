@@ -7,7 +7,9 @@ import esbuild from 'esbuild';
 
 const require = createRequire(import.meta.url);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const rhineRoot = path.resolve(rootDir, '..', 'Rhine-Music-Database');
+const rhineRoot = process.env.RHINE_ROOT
+    ? path.resolve(process.env.RHINE_ROOT)
+    : path.resolve(rootDir, '..', 'Rhine-Music-Database');
 const { packPlugin, verifyPackage } = require(
     path.join(rhineRoot, 'MusicBridge', 'plugin-package.cjs'),
 );
@@ -82,10 +84,15 @@ async function buildAndPack(pluginId) {
         'utf8',
     );
 
-    const archiveOut = path.join(rootDir, 'dist', `${pluginId}-${manifest.version}.rhineplugin`);
+    const archiveName = `${pluginId}-${manifest.version}.rhineplugin`;
+    const archiveOut = path.join(rootDir, 'dist', archiveName);
     await packPlugin(stageDir, archiveOut, { validateDependencies });
     const verified = await verifyPackage(archiveOut);
+    const archiveSha = sha256Hex(await fs.readFile(archiveOut));
+    const checksumPath = `${archiveOut}.sha256`;
+    await fs.writeFile(checksumPath, `${archiveSha}  ${archiveName}\n`, 'utf8');
     console.log(`已打包并验证 ${verified.manifest.id}@${verified.manifest.version} -> ${archiveOut}`);
+    console.log(`SHA-256: ${archiveSha}`);
 }
 
 const pluginId = process.argv[2];
