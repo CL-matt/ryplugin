@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_USER_AGENT } from '../../bilibili/src/wbi.mjs';
+import { DEFAULT_USER_AGENT } from './bilibili/wbi.mjs';
 
 const PROVIDER = 'rymusic';
 const MAX_CHAPTERS = 40;

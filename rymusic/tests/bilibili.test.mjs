@@ -4,11 +4,11 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createBilibiliApi } from '../src/api.mjs';
-import { findBrowserExecutable } from '../src/browser.mjs';
-import { create } from '../src/index.mjs';
-import { createMediaProxy } from '../src/proxy.mjs';
-import { getMixinKey, resetWbiCache, signWbiParams } from '../src/wbi.mjs';
+import { createBilibiliApi } from '../src/bilibili/api.mjs';
+import { findBrowserExecutable } from '../src/bilibili/browser.mjs';
+import { create } from '../src/bilibili/index.mjs';
+import { createMediaProxy } from '../src/bilibili/proxy.mjs';
+import { getMixinKey, resetWbiCache, signWbiParams } from '../src/bilibili/wbi.mjs';
 
 const require = createRequire(import.meta.url);
 const testDir = path.dirname(fileURLToPath(import.meta.url));

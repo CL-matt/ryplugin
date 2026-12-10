@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import puppeteer from 'puppeteer-core';
 import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import { Innertube } from 'youtubei.js';
-import { findBrowserExecutable } from '../../bilibili/src/browser.mjs';
+import { findBrowserExecutable } from './bilibili/browser.mjs';
 
 const PROVIDER = 'rymusic';
 const YT_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;

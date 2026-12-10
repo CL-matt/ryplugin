@@ -5,11 +5,9 @@
     "type": "module",
     "license": "MIT",
     "scripts": {
-        "build:bilibili": "node scripts/build-plugin.mjs bilibili",
+        "build": "node scripts/build-plugin.mjs rymusic",
         "build:rymusic": "node scripts/build-plugin.mjs rymusic",
-        "test:bilibili": "node --test bilibili/tests/*.test.mjs",
-        "test:rymusic": "node --test rymusic/tests/*.test.mjs",
-        "test": "node --test bilibili/tests/*.test.mjs rymusic/tests/*.test.mjs"
+        "test": "node --test rymusic/tests/*.test.mjs"
     },
     "devDependencies": {
         "esbuild": "^0.28.2"

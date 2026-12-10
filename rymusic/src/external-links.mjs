@@ -1,4 +1,4 @@
-import { DEFAULT_USER_AGENT } from '../../bilibili/src/wbi.mjs';
+import { DEFAULT_USER_AGENT } from './bilibili/wbi.mjs';
 
 const PROVIDER = 'rymusic';
 const PENALTY_KEYWORDS = ['翻唱', 'cover', '伴奏', '纯音乐', 'remix', 'dj', '合集', '连播', '1小时', '循环', '鬼畜', '教程'];

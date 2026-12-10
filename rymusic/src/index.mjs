@@ -1,5 +1,5 @@
-import { create as createBilibili } from '../../bilibili/src/index.mjs';
-import { extractBvid, resolveBilibiliLink } from '../../bilibili/src/mapper.mjs';
+import { create as createBilibili } from './bilibili/index.mjs';
+import { extractBvid, resolveBilibiliLink } from './bilibili/mapper.mjs';
 import { buildCompilationLyrics, createLyricsCache } from './chapter-lyrics.mjs';
 import {
     fetchNeteasePlaylist,

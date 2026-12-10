@@ -2,12 +2,11 @@
 
 `ryplugin` 是面向 `Rhine-Music-Database` 的第三方音源插件独立仓库，用于在不修改主仓 Core-Only 源码的前提下开发、测试并打包 `.rhineplugin` 格式的音源插件。
 
-## 插件列表
+## 插件说明
 
 | 插件 ID | 版本 | 状态 | 核心能力 |
 | --- | --- | --- | --- |
-| `rymusic`（推荐） | `0.5.0` | 已实现 | **B 站 + YouTube 聚合插件**：双平台并行搜索、统一本地喜欢列表（仅记录播放器内点赞，不绑定 B 站默认收藏夹）、本地跨平台自建混排歌单 + B 站云收藏夹、网易云/QQ 公开歌单与单曲链接导入并自动匹配播放、播放栏优先音频流/版本策略切换 + 单曲多版本选择记忆、合集简介时间戳自动拼接歌词与本地缓存、双平台互为替代音源、B 站扫码登录与 YouTube TV 设备码授权、客户端内切换无头浏览器 |
-| `bilibili` | `0.2.3` | 已实现 | 独立 B 站音源插件（WBI 搜索、直接粘贴 BV 号、多 P 展开、UP 主投稿与收藏夹歌单、B 站音乐榜/综合热门、扫码登录、本地防盗链与闭区间 Range 代理、412 无头浏览器刷新与客户端切换浏览器、关联 MV 与字幕转歌词） |
+| `rymusic` | `0.5.0` | 已实现 | **B 站 + YouTube 聚合插件**：双平台并行搜索、统一本地喜欢列表（仅记录播放器内点赞，不绑定 B 站默认收藏夹）、本地跨平台自建混排歌单 + B 站云收藏夹、网易云/QQ 公开歌单与单曲链接导入并自动匹配播放、播放栏优先音频流/版本策略切换 + 单曲多版本选择记忆、合集简介时间戳自动拼接歌词与本地缓存、双平台互为替代音源、B 站扫码登录与 YouTube TV 设备码授权、客户端内切换无头浏览器 |
 
 ## 目录结构
 
@@ -23,20 +22,11 @@ ryplugin/
 │   │   ├── youtube.mjs             # youtubei.js 实时流解析、代理转发、无头 PO Token 与 TV 设备码 OAuth
 │   │   ├── external-links.mjs      # 网易云/QQ 公开歌单与单曲链接解析及音源匹配评分
 │   │   ├── chapter-lyrics.mjs      # 合集简介时间戳解析、LRCLIB/网易云歌词拼接与磁盘缓存
-│   │   └── store.mjs               # 本地喜欢、跨平台自建歌单、单曲优先版本与 YouTube 令牌持久化
+│   │   ├── store.mjs               # 本地喜欢、跨平台自建歌单、单曲优先版本与 YouTube 令牌持久化
+│   │   └── bilibili/               # 内置 B 站模块（API、WBI、防盗链 Range 代理、无头浏览器、映射器）
 │   └── tests/
-│       └── rymusic.test.mjs        # 聚合插件单元测试与 Rhine models.cjs 校验测试
-├── bilibili/
-│   ├── manifest.json               # 独立 B 站插件清单
-│   ├── src/
-│   │   ├── index.mjs               # B 站插件入口 create(host) 与 dispatchNative 分派
-│   │   ├── api.mjs                 # B 站 Web/Player/Space/Fav/Ranking 接口封装
-│   │   ├── wbi.mjs                 # WBI 签名、匿名 buvid3/buvid4 与 GenWebTicket 票据缓存
-│   │   ├── browser.mjs             # 按用户偏好探测并拉起本机 Edge/Chrome/Brave/Chromium
-│   │   ├── proxy.mjs               # 模块级单例 127.0.0.1 防盗链与闭区间 Range 代理
-│   │   └── mapper.mjs              # 曲目、歌手、歌单、DASH 音频流、MV 与歌词映射
-│   └── tests/
-│       └── bilibili.test.mjs       # B 站插件单元测试与 Rhine models.cjs 校验测试
+│       ├── rymusic.test.mjs        # 聚合插件单元测试与 Rhine models.cjs 校验测试
+│       └── bilibili.test.mjs       # B 站子模块与本地代理单元测试
 └── dist/                           # 构建与打包输出目录（不纳入版本控制）
 ```
 
@@ -59,16 +49,10 @@ npm install
 npm test
 ```
 
-打包推荐的 B 站 + YouTube 聚合插件（输出 `dist/rymusic-0.5.0.rhineplugin`）：
+打包 B 站 + YouTube 聚合插件（输出 `dist/rymusic-0.5.0.rhineplugin`）：
 
 ```powershell
-npm run build:rymusic
-```
-
-如需单独打包 B 站插件（输出 `dist/bilibili-0.2.3.rhineplugin`）：
-
-```powershell
-npm run build:bilibili
+npm run build
 ```
 
 构建脚本会自动完成单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、静态依赖图检查及 ZIP32 包回读校验。
@@ -76,8 +60,8 @@ npm run build:bilibili
 ## 在 Rhine-Music-Database 中安装与使用
 
 1. 打开 `Rhine-Music-Database` 桌面客户端，进入插件管理界面。
-2. 选择导入本地插件，选中 `ryplugin/dist/rymusic-0.5.0.rhineplugin`（或 `bilibili-0.2.3.rhineplugin`）并启用。
-3. 进入 **设置** -> **音乐来源**，点击切换当前来源为 **B站 & YouTube**（或 **哔哩哔哩**）；同一页面下方可直接切换无头浏览器偏好（`自动选择浏览器`、`Chrome`、`Edge`、`Brave`、`Chromium`）。
+2. 选择导入本地插件，选中 `ryplugin/dist/rymusic-0.5.0.rhineplugin` 并启用。
+3. 进入 **设置** -> **音乐来源**，点击切换当前来源为 **B站 & YouTube**；同一页面下方可直接切换无头浏览器偏好（`自动选择浏览器`、`Chrome`、`Edge`、`Brave`、`Chromium`）。
 4. 切换后即可在主面板使用以下功能：
    - **双平台搜索与链接导入**：输入关键词可同时搜索 B 站与 YouTube；在检索框直接粘贴以下链接可自动解析展开：
      - B 站视频 BV 号 / `bilibili.com/video/BV...`、UP 主空间 `space.bilibili.com/<mid>`、收藏夹链接
