@@ -12,7 +12,7 @@
 
 | 插件 ID | 版本 | 状态 | 核心能力 |
 | --- | --- | --- | --- |
-| `rymusic` | `0.5.1` | 已实现 | **B 站 + YouTube 聚合插件**：双平台并行搜索、统一本地喜欢列表（仅记录播放器内点赞，不绑定 B 站默认收藏夹）、本地跨平台自建混排歌单 + B 站云收藏夹、网易云/QQ 公开歌单与单曲链接导入并自动匹配播放、播放栏优先音频流/版本策略切换 + 单曲多版本选择记忆、合集简介时间戳自动拼接歌词与本地缓存、双平台互为替代音源、B 站扫码登录与 YouTube TV 设备码授权、客户端内切换无头浏览器 |
+| `rymusic` | `0.5.2` | 已实现 | **B 站 + YouTube 聚合插件**：双平台并行搜索、统一本地喜欢列表（仅记录播放器内点赞，不绑定 B 站默认收藏夹）、本地跨平台自建混排歌单 + B 站云收藏夹、网易云/QQ 公开歌单与单曲链接导入并自动匹配播放、播放栏优先音频流/版本策略切换 + 单曲多版本选择记忆、合集简介时间戳自动拼接歌词与本地缓存、双平台互为替代音源、B 站扫码登录与 YouTube TV 设备码授权、客户端内切换无头浏览器 |
 
 ## 目录结构
 
@@ -26,6 +26,8 @@ ryplugin/
 │   └── build-plugin.mjs            # esbuild 单文件捆绑、manifest 哈希回写与 .rhineplugin/.sha256 打包校验
 ├── rymusic/
 │   ├── manifest.json               # B 站 + YouTube 聚合插件清单（schemaVersion: 2, apiVersion: 2.1）
+│   ├── THIRD-PARTY-NOTICES.md      # 内嵌第三方开源组件许可声明
+│   ├── sbom.cdx.json               # CycloneDX 1.5 软件物料清单
 │   ├── src/
 │   │   ├── index.mjs               # 聚合插件入口、双平台路由、多版本详情与互为替代音源
 │   │   ├── youtube.mjs             # youtubei.js 实时流解析、代理转发、无头 PO Token 与 TV 设备码 OAuth
@@ -57,18 +59,18 @@ npm install
 npm test
 ```
 
-打包 B 站 + YouTube 聚合插件（输出 `dist/rymusic-0.5.1.rhineplugin` 与 `dist/rymusic-0.5.1.rhineplugin.sha256`）：
+打包 B 站 + YouTube 聚合插件（输出 `dist/rymusic-0.5.2.rhineplugin` 与 `dist/rymusic-0.5.2.rhineplugin.sha256`）：
 
 ```powershell
 npm run build
 ```
 
-构建脚本会自动完成单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、静态依赖图检查、ZIP32 包回读校验与 `.sha256` 校验文件生成。推送 `v*` 标签（如 `git tag v0.5.1`）后，GitHub Actions 会自动执行测试、打包并发布 Release。
+构建脚本会自动完成单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、静态依赖图检查、ZIP32 包回读校验与 `.sha256` 校验文件生成。推送 `v*` 标签（如 `git tag v0.5.2`）后，GitHub Actions 会自动执行测试、打包并发布 Release。
 
 ## 在 Rhine-Music-Database 中安装与使用
 
 1. 打开 `Rhine-Music-Database` 桌面客户端，进入插件管理界面。
-2. 选择导入本地插件，选中 `ryplugin/dist/rymusic-0.5.1.rhineplugin` 并启用。
+2. 选择导入本地插件，选中 `ryplugin/dist/rymusic-0.5.2.rhineplugin` 并启用。
 3. 进入 **设置** -> **音乐来源**，点击切换当前来源为 **B站 & YouTube**；同一页面下方可直接切换无头浏览器偏好（`自动选择浏览器`、`Chrome`、`Edge`、`Brave`、`Chromium`）。
 4. 切换后即可在主面板使用以下功能：
    - **双平台搜索与链接导入**：输入关键词可同时搜索 B 站与 YouTube；在检索框直接粘贴以下链接可自动解析展开：
