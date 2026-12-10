@@ -6,12 +6,17 @@
     "license": "MIT",
     "scripts": {
         "build:bilibili": "node scripts/build-plugin.mjs bilibili",
-        "test:bilibili": "node --test bilibili/tests/*.test.mjs"
+        "build:rymusic": "node scripts/build-plugin.mjs rymusic",
+        "test:bilibili": "node --test bilibili/tests/*.test.mjs",
+        "test:rymusic": "node --test rymusic/tests/*.test.mjs",
+        "test": "node --test bilibili/tests/*.test.mjs rymusic/tests/*.test.mjs"
     },
     "devDependencies": {
         "esbuild": "^0.28.2"
     },
     "dependencies": {
-        "puppeteer-core": "^26.1.0"
+        "puppeteer-core": "^26.1.0",
+        "undici": "^8.14.1",
+        "youtubei.js": "^18.3.0"
     }
 }

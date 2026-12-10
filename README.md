@@ -6,8 +6,8 @@
 
 | 插件 ID | 版本 | 状态 | 核心能力 |
 | --- | --- | --- | --- |
-| `bilibili` | `0.2.0` | 已实现 | WBI 搜索、直接粘贴 BV 号、多 P 拆分、UP 主投稿、扫码登录、个人收藏夹与订阅合集当歌单、DASH 多档位音频流、本地防盗链代理（支持 `Range` 与 `206 Partial Content`）、412 风控票据与无头浏览器刷新、关联 MV、CC/AI 字幕转歌词、替代音源 |
-| `youtube` | 规划中 | 待开发 | `youtubei.js` 实时流解析、系统代理转发、macOS AAC 兼容、本地无头浏览器 PO Token |
+| `rymusic`（推荐） | `0.1.0` | 已实现 | **B 站 + YouTube 聚合插件**：双平台并行搜索、统一本地喜欢列表（不绑定 B 站默认收藏夹）、本地跨平台自建混排歌单 + B 站云收藏夹、双平台互为替代音源、YouTube `youtubei.js` + 代理转发 + 无头浏览器 PO Token + macOS AAC 优先、B 站 412 无头重试与防盗链闭区间 Range 代理 |
+| `bilibili` | `0.2.2` | 已实现 | 单纯 B 站音源插件（含 WBI 搜索、扫码登录、收藏夹歌单、关联 MV 与防盗链代理） |
 
 ## 目录结构
 
@@ -43,19 +43,25 @@ ryplugin/
 npm install
 ```
 
-运行 B 站插件单元测试（包含 WBI 签名、本地代理 `Range`/`206` 响应及宿主数据模型校验）：
+运行全部单元测试（含 B 站与 `rymusic` 聚合插件）：
 
 ```powershell
-npm run test:bilibili
+npm test
 ```
 
-捆绑并打包 `.rhineplugin` 安装包：
+捆绑并打包 `.rhineplugin` 安装包（推荐安装聚合插件 `rymusic`）：
+
+```powershell
+npm run build:rymusic
+```
+
+如需单独打包 B 站插件：
 
 ```powershell
 npm run build:bilibili
 ```
 
-构建完成后会在 `dist/` 目录生成 `bilibili-0.2.0.rhineplugin`，脚本会自动执行单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、依赖图检查及 ZIP32 包回读校验。
+构建完成后会在 `dist/` 目录生成 `rymusic-0.1.0.rhineplugin`（或 `bilibili-0.2.2.rhineplugin`），脚本会自动执行单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、依赖图检查及 ZIP32 包回读校验。
 
 ## 在 Rhine-Music-Database 中安装与使用
 

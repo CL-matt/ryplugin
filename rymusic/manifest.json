@@ -1,0 +1,204 @@
+{
+    "schemaVersion": 2,
+    "apiVersion": "2.1",
+    "id": "rymusic",
+    "version": "0.1.0",
+    "kind": "third-party",
+    "publisher": "ryplugin",
+    "requiresClient": ">=0.4.0",
+    "requiresHost": ">=2.0 <3.0",
+    "license": "MIT",
+    "entry": {
+        "file": "plugin.cjs"
+    },
+    "runtime": {
+        "platforms": ["windows", "macos", "linux"],
+        "hosting": ["module", "worker"],
+        "sourceEntry": "src/index.mjs",
+        "bundled": true,
+        "env": {
+            "RHINE_RYMUSIC_DATA_DIR": "$dataDir"
+        }
+    },
+    "credentials": {
+        "namespace": "rymusic",
+        "shape": "opaque",
+        "auth": {
+            "anyOf": [
+                { "cookie": "SESSDATA" }
+            ],
+            "expiredCodes": [401]
+        }
+    },
+    "display": {
+        "name": "B站 & YouTube",
+        "label": "RYMUSIC",
+        "detail": "聚合 B 站与 YouTube 的统一搜索、播放、点赞与跨平台歌单插件",
+        "order": 25
+    },
+    "library": {
+        "columns": ["搜索结果", "喜欢的歌曲", "我的歌单", "收藏歌单"],
+        "lanes": 4,
+        "likedModel": "likedSongs",
+        "playlistNameMaxLength": 60,
+        "playlistEditableRule": "owned"
+    },
+    "search": {
+        "enabled": true,
+        "maxQueryLength": 120,
+        "suggest": true,
+        "parseLinks": true
+    },
+    "quality": {
+        "default": "hq",
+        "options": [
+            { "id": "standard", "label": "标准", "tier": "standard" },
+            { "id": "hq", "label": "高清", "tier": "hq" },
+            { "id": "lossless", "label": "极高", "tier": "lossless" },
+            { "id": "hires", "label": "Hi-Res / 无损", "tier": "hires" }
+        ],
+        "aliases": {
+            "best": "hires"
+        }
+    },
+    "login": {
+        "required": false,
+        "methods": [
+            { "id": "qr", "type": "qr", "label": "B 站扫码登录" }
+        ],
+        "pollIntervalMs": 2000,
+        "pollTimeoutMs": 180000,
+        "failureMessages": {
+            "expired": "二维码已过期，请刷新重试"
+        }
+    },
+    "discover": {
+        "enabled": true,
+        "defaultTab": "music",
+        "tabs": [
+            { "id": "music", "label": "B 站音乐榜" },
+            { "id": "popular", "label": "B 站综合热门" },
+            { "id": "youtube", "label": "YouTube 音乐" }
+        ]
+    },
+    "capabilities": {
+        "search": true,
+        "suggest": true,
+        "resolveLink": true,
+        "detail": true,
+        "playback": true,
+        "preview": true,
+        "lyrics": true,
+        "account": true,
+        "login": true,
+        "vip": false,
+        "discover": true,
+        "categories": true,
+        "userPlaylists": true,
+        "likedSongs": true,
+        "likedAlbums": false,
+        "mv": true,
+        "officialPlayback": false,
+        "alternativeSource": true,
+        "mutations": {
+            "likeSong": true,
+            "updatePlaylistTracks": true
+        },
+        "playlistManagement": {
+            "createPlaylist": true,
+            "renamePlaylist": true,
+            "deletePlaylist": true
+        }
+    },
+    "operations": {
+        "search": true,
+        "suggest": true,
+        "resolveLink": true,
+        "songs": true,
+        "detail": true,
+        "trackPage": true,
+        "playback": true,
+        "preview": true,
+        "lyrics": true,
+        "account": true,
+        "loginBegin": true,
+        "loginPoll": true,
+        "loginCancel": true,
+        "logout": true,
+        "userPlaylists": true,
+        "likedIDs": true,
+        "likedSongs": true,
+        "likedState": true,
+        "discover": true,
+        "categories": true,
+        "mutate": true,
+        "mv": true,
+        "mvVersions": true,
+        "capabilities": true
+    },
+    "lyrics": {
+        "sources": ["rymusic"],
+        "fallback": [],
+        "matchMode": "fuzzy",
+        "rateLimitMs": 300,
+        "retryDelaysMs": []
+    },
+    "media": {
+        "hosts": [
+            "127.0.0.1",
+            "*.bilivideo.com",
+            "*.hdslb.com",
+            "*.akamaized.net",
+            "*.googlevideo.com"
+        ],
+        "alternativeHosts": [
+            "127.0.0.1",
+            "*.bilivideo.com",
+            "*.hdslb.com",
+            "*.akamaized.net",
+            "*.googlevideo.com"
+        ],
+        "coverHosts": [
+            "*.hdslb.com",
+            "i0.hdslb.com",
+            "i1.hdslb.com",
+            "i2.hdslb.com",
+            "i.ytimg.com",
+            "lh3.googleusercontent.com",
+            "yt3.ggpht.com"
+        ],
+        "allowHttp": true,
+        "schemePolicy": "http-or-https",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    },
+    "cache": {
+        "namespace": "rymusic",
+        "version": "0.1.0-1",
+        "ttlByOperation": {
+            "search": 300,
+            "detail": 600,
+            "songs": 1800,
+            "discover": 600,
+            "playback": 0,
+            "preview": 0,
+            "mv": 0,
+            "likedSongs": 0,
+            "likedIDs": 0,
+            "likedState": 0,
+            "userPlaylists": 0
+        },
+        "diskOperations": ["search"],
+        "disk": "guest",
+        "maxEntries": 64,
+        "invalidateOn": ["login", "logout", "mutation"]
+    },
+    "links": {
+        "parse": true,
+        "patterns": ["bilibili.com", "b23.tv", "youtube.com", "youtu.be", "music.youtube.com"]
+    },
+    "strings": {
+        "loginHint": "可选 B 站扫码登录，解锁 B 站收藏夹、高码率音频与本地喜欢/歌单",
+        "scanHint": "请使用哔哩哔哩 App 扫码并确认登录",
+        "accountNote": "B 站凭据与本地跨平台喜欢/歌单均保存在本机"
+    }
+}

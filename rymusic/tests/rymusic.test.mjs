@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { create } from '../src/index.mjs';
+
+const require = createRequire(import.meta.url);
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const rhineModels = require(
+    path.resolve(testDir, '../../../Rhine-Music-Database/MusicBridge/plugins/sdk/models.cjs'),
+);
+const manifest = require('../manifest.json');
+
+function makeMockBili() {
+    return {
+        async dispatchNative(operation) {
+            if (operation === 'search') {
+                return {
+                    items: [
+                        {
+                            provider: 'bilibili',
+                            kind: 'song',
+                            id: 'BV1xx411c7mD_111',
+                            key: 'bilibili:song:BV1xx411c7mD_111',
+                            title: 'B 站测试歌曲',
+                            artist: 'B 站 UP 主',
+                            artists: [{ id: '100', name: 'B 站 UP 主' }],
+                            duration: 200000,
+                            mvID: 'BV1xx411c7mD',
+                        },
+                    ],
+                    rawCount: 1,
+                    total: 1,
+                    more: false,
+                };
+            }
+            if (operation === 'userPlaylists') {
+                return {
+                    items: [
+                        {
+                            provider: 'bilibili',
+                            kind: 'playlist',
+                            id: '555',
+                            key: 'bilibili:playlist:555',
+                            title: 'B 站云收藏夹',
+                            artist: '测试用户',
+                            artists: [{ id: '12345', name: '测试用户' }],
+                            creatorID: '12345',
+                            trackCount: 3,
+                            owned: true,
+                        },
+                    ],
+                    rawCount: 1,
+                    total: 1,
+                    more: false,
+                };
+            }
+            if (operation === 'playback') {
+                throw Object.assign(new Error('B 站音频不可用'), { code: 404 });
+            }
+            return {};
+        },
+        async dispose() {},
+    };
+}
+
+function makeMockYt() {
+    const ytTrack = {
+        provider: 'rymusic',
+        kind: 'song',
+        id: 'yt_dQw4w9WgXcQ',
+        key: 'rymusic:song:yt_dQw4w9WgXcQ',
+        title: 'YouTube Test Song',
+        artist: 'YT Artist',
+        artists: [{ id: 'yt_ch_abc', name: 'YT Artist' }],
+        duration: 212000,
+        mvID: 'yt_dQw4w9WgXcQ',
+        extensions: { platform: 'youtube', videoId: 'dQw4w9WgXcQ' },
+    };
+    return {
+        async searchYoutube() {
+            return [ytTrack];
+        },
+        async getYoutubeTrack() {
+            return ytTrack;
+        },
+        async getYoutubePlaylistDetail() {
+            return [
+                {
+                    provider: 'rymusic',
+                    kind: 'playlist',
+                    id: 'yt_pl_PL123',
+                    key: 'rymusic:playlist:yt_pl_PL123',
+                    title: 'YT Playlist',
+                    artist: 'YouTube',
+                    artists: [{ id: '', name: 'YouTube' }],
+                    trackCount: 1,
+                },
+                [ytTrack],
+                [ytTrack.id],
+            ];
+        },
+        async resolveYoutubePlayback() {
+            return {
+                url: 'https://rr1---sn-example.googlevideo.com/videoplayback?id=1',
+                tier: 'hq',
+                qualityId: 'hq',
+                providerTier: 'aac',
+                format: 'm4a',
+                bitrate: 128000,
+            };
+        },
+        async resolveYoutubeMv() {
+            return {
+                id: 'yt_dQw4w9WgXcQ',
+                title: 'YouTube Test Song',
+                url: 'https://rr1---sn-example.googlevideo.com/mv.mp4',
+                resolution: 720,
+                availableResolutions: [720],
+            };
+        },
+        async getYoutubeLyrics() {
+            return null;
+        },
+    };
+}
+
+test('rymusic 统一搜索、链接解析、跨平台喜欢、本地混排歌单与替代音源全部通过 models.cjs 校验', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-test-'));
+    try {
+        const mockHost = {
+            manifest,
+            cookies: () => ({ SESSDATA: 'sess', DedeUserID: '12345' }),
+            env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }),
+        };
+        const runtime = create(mockHost, {
+            dataDir: tempDir,
+            bili: makeMockBili(),
+            yt: makeMockYt(),
+        });
+
+        const searchResult = await runtime.dispatchNative('search', ['测试', 'song', 0]);
+        rhineModels.assertValid('search', rhineModels.normalizePluginResult('search', searchResult));
+        assert.equal(searchResult.items.length, 2);
+        assert.equal(searchResult.items[0].id, 'bili_BV1xx411c7mD_111');
+        assert.equal(searchResult.items[1].id, 'yt_dQw4w9WgXcQ');
+
+        const ytLink = await runtime.dispatchNative('resolveLink', ['https://youtu.be/dQw4w9WgXcQ']);
+        rhineModels.assertValid('resolveLink', ytLink);
+        assert.deepEqual(ytLink, { provider: 'rymusic', kind: 'song', id: 'yt_dQw4w9WgXcQ' });
+
+        const biliLink = await runtime.dispatchNative('resolveLink', ['https://www.bilibili.com/video/BV1xx411c7mD']);
+        rhineModels.assertValid('resolveLink', biliLink);
+        assert.deepEqual(biliLink, { provider: 'rymusic', kind: 'song', id: 'bili_BV1xx411c7mD' });
+
+        // 点赞 B 站与 YouTube 两首曲目，验证同时出现在统一的 likedSongs 中
+        const likeBili = await runtime.dispatchNative('mutate', ['/like', { id: 'bili_BV1xx411c7mD_111', like: true }]);
+        rhineModels.assertValid('mutate', likeBili);
+        const likeYt = await runtime.dispatchNative('mutate', ['/like', { id: 'yt_dQw4w9WgXcQ', like: true }]);
+        rhineModels.assertValid('mutate', likeYt);
+
+        const liked = await runtime.dispatchNative('likedSongs', [0]);
+        rhineModels.assertValid('likedSongs', rhineModels.normalizePluginResult('likedSongs', liked));
+        assert.equal(liked.items.length, 2);
+
+        const likedState = await runtime.dispatchNative('likedState', [['bili_BV1xx411c7mD_111', 'yt_dQw4w9WgXcQ', 'yt_other']]);
+        rhineModels.assertValid('likedState', likedState);
+        assert.equal(likedState['bili_BV1xx411c7mD_111'], 'subscribed');
+        assert.equal(likedState['yt_dQw4w9WgXcQ'], 'subscribed');
+        assert.equal(likedState['yt_other'], 'not-subscribed');
+
+        // 创建本地混排歌单并同时加入 B 站与 YouTube 歌曲
+        const created = await runtime.dispatchNative('mutate', ['/playlist/create', { name: '我的混排歌单' }]);
+        rhineModels.assertValid('mutate', created);
+        const pid = created.item.id;
+        assert.match(pid, /^local_pl_/);
+
+        await runtime.dispatchNative('mutate', ['/playlist/tracks', { pid, tracks: 'bili_BV1xx411c7mD_111', op: 'add' }]);
+        await runtime.dispatchNative('mutate', ['/playlist/tracks', { pid, tracks: 'yt_dQw4w9WgXcQ', op: 'add' }]);
+
+        const detail = await runtime.dispatchNative('detail', [{ kind: 'playlist', id: pid }]);
+        rhineModels.assertValid('detail', rhineModels.normalizePluginResult('detail', detail));
+        assert.equal(detail[1].length, 2);
+
+        const playlists = await runtime.dispatchNative('userPlaylists', ['12345']);
+        rhineModels.assertValid('userPlaylists', rhineModels.normalizePluginResult('userPlaylists', playlists));
+        assert.equal(playlists.items.length, 2);
+        assert.equal(playlists.items[0].id, pid);
+        assert.equal(playlists.items[1].id, 'bili_fav_555');
+
+        // 测试跨平台替代音源：B 站失败且 alternative=true 时自动切到 YouTube
+        const altPlayback = await runtime.dispatchNative('playback', [searchResult.items[0], 'hq', true]);
+        rhineModels.assertValid('playback', altPlayback);
+        assert.match(altPlayback.url, /googlevideo\.com/);
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+});
