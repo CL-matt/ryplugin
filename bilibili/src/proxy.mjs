@@ -114,7 +114,7 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
             res.end();
             return;
         }
-        const match = /^\/stream\/([a-f0-9]{32})(?:\?.*)?$/.exec(req.url || '');
+        const match = /^\/stream\/([a-f0-9]{32})(?:\.[a-z0-9]{1,8})?(?:\?.*)?$/i.exec(req.url || '');
         if (!match) {
             res.writeHead(404);
             res.end('Not Found');
@@ -140,8 +140,12 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
         }
 
         const controller = new AbortController();
-        const abortUpstream = () => controller.abort();
-        req.on('close', abortUpstream);
+        const abortUpstream = () => {
+            if (!res.writableEnded) {
+                controller.abort();
+            }
+        };
+        res.on('close', abortUpstream);
 
         let synthesizedFullRange = false;
         const openEndedMatch = /^bytes=(\d+)-$/i.exec(clientRange);
@@ -165,7 +169,7 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
                 headers.Range = clientRange;
             }
         } catch (error) {
-            req.off('close', abortUpstream);
+            res.off('close', abortUpstream);
             if (!res.headersSent) {
                 res.writeHead(error?.name === 'AbortError' ? 499 : 502);
                 res.end('Upstream probe failed');
@@ -177,7 +181,7 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
         try {
             upstream = await fetchWithFallback(entry, method, headers, controller.signal);
         } catch (error) {
-            req.off('close', abortUpstream);
+            res.off('close', abortUpstream);
             if (!res.headersSent) {
                 const status = error?.name === 'AbortError' ? 499 : 502;
                 res.writeHead(status);
@@ -193,6 +197,9 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
                 responseHeaders[name] = value;
             }
         }
+        if (entry.contentType) {
+            responseHeaders['content-type'] = entry.contentType;
+        }
         if (!responseHeaders['accept-ranges']) {
             responseHeaders['accept-ranges'] = 'bytes';
         }
@@ -204,7 +211,7 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
         res.writeHead(statusCode, responseHeaders);
 
         if (method === 'HEAD' || !upstream.body) {
-            req.off('close', abortUpstream);
+            res.off('close', abortUpstream);
             res.end();
             return;
         }
@@ -216,7 +223,7 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
             }
         });
         res.on('close', () => {
-            req.off('close', abortUpstream);
+            res.off('close', abortUpstream);
             if (!nodeStream.destroyed) {
                 nodeStream.destroy();
             }
@@ -257,7 +264,13 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
 
     async function registerUrl(
         url,
-        { referer = BILIBILI_REFERER, userAgent = DEFAULT_USER_AGENT, backupUrls = [] } = {},
+        {
+            referer = BILIBILI_REFERER,
+            userAgent = DEFAULT_USER_AGENT,
+            backupUrls = [],
+            ext = '',
+            contentType = '',
+        } = {},
     ) {
         const listeningPort = await ensureStarted();
         pruneExpired();
@@ -265,15 +278,17 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
             (item) => typeof item === 'string' && item.trim(),
         );
         const token = crypto.randomBytes(16).toString('hex');
+        const safeExt = /^[a-z0-9]{1,8}$/i.test(ext) ? `.${ext.toLowerCase()}` : '';
         routes.set(token, {
             urls: [...new Set(urls)],
             activeUrl: '',
             totalSize: -1,
             referer,
             userAgent,
+            contentType,
             expiresAt: Date.now() + ENTRY_TTL_MS,
         });
-        return `http://127.0.0.1:${listeningPort}/stream/${token}`;
+        return `http://127.0.0.1:${listeningPort}/stream/${token}${safeExt}`;
     }
 
     async function close() {

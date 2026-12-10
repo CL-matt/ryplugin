@@ -291,6 +291,8 @@ export function create(host, options = {}) {
                 referer: BILIBILI_REFERER,
                 userAgent,
                 backupUrls: selected.backupUrls,
+                ext: selected.format === 'flac' ? 'flac' : 'm4a',
+                contentType: selected.format === 'flac' ? 'audio/flac' : 'audio/mp4',
             });
             return {
                 url: proxyUrl,
@@ -328,6 +330,8 @@ export function create(host, options = {}) {
                 referer: BILIBILI_REFERER,
                 userAgent,
                 backupUrls: Array.isArray(durl?.backup_url) ? durl.backup_url : [],
+                ext: 'mp4',
+                contentType: 'video/mp4',
             });
             const acceptQuality = Array.isArray(playData?.accept_quality) ? playData.accept_quality : [];
             const availableResolutions = [

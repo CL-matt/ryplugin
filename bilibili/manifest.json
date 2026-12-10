@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "bilibili",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "kind": "third-party",
     "publisher": "ryplugin",
     "requiresClient": ">=0.4.0",
@@ -135,7 +135,7 @@
     },
     "cache": {
         "namespace": "bilibili",
-        "version": "0.2.1-1",
+        "version": "0.2.2-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 1800,

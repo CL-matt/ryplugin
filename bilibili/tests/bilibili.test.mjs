@@ -207,12 +207,12 @@ test('插件全部核心操作输出通过 Rhine models.cjs 校验', async () =>
 
         const playbackResult = await runtime.dispatchNative('playback', [detailResult[1][0], 'lossless', false]);
         rhineModels.assertValid('playback', playbackResult);
-        assert.match(playbackResult.url, /^http:\/\/127\.0\.0\.1:\d+\/stream\/[a-f0-9]{32}$/);
+        assert.match(playbackResult.url, /^http:\/\/127\.0\.0\.1:\d+\/stream\/[a-f0-9]{32}\.m4a$/);
         assert.equal(playbackResult.tier, 'lossless');
 
         const mvResult = await runtime.dispatchNative('mv', [detailResult[1][0]]);
         rhineModels.assertValid('mv', mvResult);
-        assert.match(mvResult.url, /^http:\/\/127\.0\.0\.1:\d+\/stream\/[a-f0-9]{32}$/);
+        assert.match(mvResult.url, /^http:\/\/127\.0\.0\.1:\d+\/stream\/[a-f0-9]{32}\.mp4$/);
         assert.equal(mvResult.resolution, 1080);
 
         const mvVersionsResult = await runtime.dispatchNative('mvVersions', [detailResult[1][0]]);
