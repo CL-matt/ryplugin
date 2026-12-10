@@ -303,6 +303,84 @@ export function mapFavMediaToTrack(item) {
     };
 }
 
+export function mapSeasonArchiveToTrack(item, ownerMid = '', ownerName = 'UP 主') {
+    const bvid = String(item?.bvid || '').trim();
+    const title = cleanText(item?.title) || bvid;
+    const id = formatTrackId(bvid);
+    return {
+        provider: PROVIDER,
+        kind: 'song',
+        id,
+        key: `${PROVIDER}:song:${id}`,
+        title: title.slice(0, 500),
+        artist: ownerName.slice(0, 500),
+        artists: [{ id: String(ownerMid), name: ownerName.slice(0, 240) }],
+        creatorID: String(ownerMid),
+        albumID: bvid,
+        album: title.slice(0, 500),
+        cover: normalizeCoverUrl(item?.pic),
+        date: formatDateFromUnix(item?.pubdate),
+        duration: parseDurationMs(item?.duration),
+        mvID: bvid.slice(0, 40),
+        extensions: { bvid, aid: item?.aid },
+    };
+}
+
+export function mapCreatedFavFolderToPlaylist(folder, ownerMid, ownerName = '我的收藏夹') {
+    const id = String(folder?.id || '').trim();
+    const title = cleanText(folder?.title) || `收藏夹 ${id}`;
+    const creatorID = String(ownerMid || folder?.mid || '');
+    const attr = Number(folder?.attr || 0);
+    const isDefault = (attr & 2) === 0;
+    return {
+        provider: PROVIDER,
+        kind: 'playlist',
+        id,
+        key: `${PROVIDER}:playlist:${id}`,
+        title: title.slice(0, 500),
+        artist: ownerName.slice(0, 500),
+        artists: [{ id: creatorID, name: ownerName.slice(0, 240) }],
+        creatorID,
+        cover: normalizeCoverUrl(folder?.cover),
+        description: cleanText(folder?.intro).slice(0, 20000),
+        trackCount: Number.isInteger(folder?.media_count) && folder.media_count >= 0 ? folder.media_count : 0,
+        owned: true,
+        isDefault,
+    };
+}
+
+export function mapCollectedFavFolderToPlaylist(folder) {
+    const isSeason = Number(folder?.type) === 21;
+    const upperMid =
+        folder?.upper?.mid !== undefined && folder?.upper?.mid !== null ? String(folder.upper.mid) : '';
+    const upperName = cleanText(folder?.upper?.name) || 'B 站用户';
+    const rawId = String(folder?.id || '').trim();
+    const id = isSeason && upperMid ? `season_${upperMid}_${rawId}` : rawId;
+    const title = cleanText(folder?.title) || `收藏夹 ${rawId}`;
+    return {
+        provider: PROVIDER,
+        kind: 'playlist',
+        id,
+        key: `${PROVIDER}:playlist:${id}`,
+        title: title.slice(0, 500),
+        artist: upperName.slice(0, 500),
+        artists: [{ id: upperMid, name: upperName.slice(0, 240) }],
+        creatorID: upperMid,
+        cover: normalizeCoverUrl(folder?.cover),
+        description: cleanText(folder?.intro).slice(0, 20000),
+        trackCount: Number.isInteger(folder?.media_count) && folder.media_count >= 0 ? folder.media_count : 0,
+        owned: false,
+    };
+}
+
+export function parseSeasonPlaylistId(id) {
+    const match = /^season_(\d+)_(\d+)$/.exec(String(id || '').trim());
+    if (!match) {
+        return null;
+    }
+    return { mid: match[1], seasonId: match[2] };
+}
+
 export function selectDashAudioStream(playData, requestedQuality = 'hq') {
     const dash = playData?.dash;
     if (!dash) {

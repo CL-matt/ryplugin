@@ -4,9 +4,10 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createBilibiliApi } from '../src/api.mjs';
 import { create } from '../src/index.mjs';
 import { createMediaProxy } from '../src/proxy.mjs';
-import { getMixinKey, signWbiParams } from '../src/wbi.mjs';
+import { getMixinKey, resetWbiCache, signWbiParams } from '../src/wbi.mjs';
 
 const require = createRequire(import.meta.url);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -229,4 +230,133 @@ test('插件全部核心操作输出通过 Rhine models.cjs 校验', async () =>
     } finally {
         await proxy.close();
     }
+});
+
+test('接口遇到 HTTP 412 时触发无头浏览器刷新 Cookie 并自动重试', async () => {
+    resetWbiCache();
+    let apiAttempts = 0;
+    let browserCalls = 0;
+    let secondAttemptCookie = '';
+
+    const mockFetch = async (url, init = {}) => {
+        if (url === 'https://www.bilibili.com/') {
+            return new Response('', {
+                status: 200,
+                headers: { 'set-cookie': 'b_nut=1700000000; Path=/' },
+            });
+        }
+        if (url.includes('/x/frontend/finger/spi')) {
+            return Response.json({ code: 0, data: { b_3: 'init-b3', b_4: 'init-b4' } });
+        }
+        if (url.includes('/GenWebTicket')) {
+            return Response.json({ code: 0, data: { ticket: 'init-ticket' } });
+        }
+        if (url.includes('/x/web-interface/view')) {
+            apiAttempts += 1;
+            if (apiAttempts === 1) {
+                return new Response('Precondition Failed', { status: 412 });
+            }
+            secondAttemptCookie = init.headers?.Cookie || '';
+            return Response.json({ code: 0, data: { bvid: 'BV1xx411c7mD', title: '重试成功' } });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const api = createBilibiliApi({
+        fetchImpl: mockFetch,
+        browserFetcher: async () => {
+            browserCalls += 1;
+            return { buvid3: 'browser-b3', bili_ticket: 'browser-ticket' };
+        },
+    });
+
+    const data = await api.getVideoView('BV1xx411c7mD');
+    assert.equal(data.title, '重试成功');
+    assert.equal(browserCalls, 1);
+    assert.equal(apiAttempts, 2);
+    assert.match(secondAttemptCookie, /buvid3=browser-b3/);
+    assert.match(secondAttemptCookie, /bili_ticket=browser-ticket/);
+    resetWbiCache();
+});
+
+test('扫码登录、账号信息与收藏夹歌单输出通过 Rhine models.cjs 校验', async () => {
+    let acceptedCookieJson = '';
+    const mockHost = {
+        manifest,
+        cookies: () => ({ SESSDATA: 'sess-token', DedeUserID: '12345', bili_jct: 'csrf-token' }),
+        acceptCookies(value) {
+            acceptedCookieJson = value;
+        },
+    };
+    const mockApi = {
+        async generateQrCode() {
+            return { qrcode_key: 'qr-key-1', url: 'https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1' };
+        },
+        async pollQrCode() {
+            return {
+                code: 0,
+                message: '',
+                setCookies: ['SESSDATA=new-sess; Path=/', 'DedeUserID=12345; Path=/'],
+            };
+        },
+        async getNavAccount() {
+            return { isLogin: true, mid: 12345, uname: '测试用户' };
+        },
+        async getCreatedFavFolders() {
+            return {
+                list: [
+                    { id: 1001, mid: 12345, title: '默认收藏夹', attr: 0, media_count: 12 },
+                    { id: 1002, mid: 12345, title: '听歌专用', attr: 2, media_count: 5 },
+                ],
+            };
+        },
+        async getCollectedFavFolders() {
+            return {
+                list: [
+                    {
+                        id: 2001,
+                        type: 21,
+                        title: '订阅音乐合集',
+                        media_count: 8,
+                        upper: { mid: 99999, name: '其他 UP 主' },
+                    },
+                ],
+            };
+        },
+        async getSeasonArchives() {
+            return {
+                meta: { name: '订阅音乐合集', total: 1, cover: 'https://i0.hdslb.com/s.jpg' },
+                archives: [
+                    { bvid: 'BV1xx411c7mD', title: '合集曲目 1', duration: 200, pic: 'https://i0.hdslb.com/c.jpg' },
+                ],
+            };
+        },
+    };
+
+    const runtime = create(mockHost, { api: mockApi });
+
+    const begin = await runtime.dispatchNative('loginBegin', ['qr']);
+    assert.equal(begin.token, 'qr-key-1');
+    assert.match(begin.qrText, /^https:\/\//);
+
+    const poll = await runtime.dispatchNative('loginPoll', ['qr-key-1']);
+    assert.equal(poll.status, 'confirmed');
+    assert.deepEqual(JSON.parse(acceptedCookieJson), ['SESSDATA=new-sess; Path=/', 'DedeUserID=12345; Path=/']);
+
+    const account = await runtime.dispatchNative('account', []);
+    rhineModels.assertValid('account', account);
+    assert.deepEqual(account, { uid: '12345', nickname: '测试用户' });
+
+    const playlists = await runtime.dispatchNative('userPlaylists', ['12345']);
+    rhineModels.assertValid('userPlaylists', rhineModels.normalizePluginResult('userPlaylists', playlists));
+    assert.equal(playlists.items.length, 3);
+    assert.equal(playlists.items[0].creatorID, '12345');
+    assert.equal(playlists.items[0].isDefault, true);
+    assert.equal(playlists.items[2].id, 'season_99999_2001');
+    assert.equal(playlists.items[2].creatorID, '99999');
+
+    const seasonDetail = await runtime.dispatchNative('detail', [{ kind: 'playlist', id: 'season_99999_2001' }]);
+    rhineModels.assertValid('detail', rhineModels.normalizePluginResult('detail', seasonDetail));
+    assert.equal(seasonDetail[1].length, 1);
+    assert.equal(seasonDetail[1][0].title, '合集曲目 1');
 });

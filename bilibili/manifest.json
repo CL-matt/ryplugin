@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "bilibili",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "kind": "third-party",
     "publisher": "ryplugin",
     "requiresClient": ">=0.4.0",
@@ -17,15 +17,25 @@
         "sourceEntry": "src/index.mjs",
         "bundled": true
     },
+    "credentials": {
+        "namespace": "bilibili",
+        "shape": "opaque",
+        "auth": {
+            "anyOf": [
+                { "cookie": "SESSDATA" }
+            ],
+            "expiredCodes": [401]
+        }
+    },
     "display": {
         "name": "哔哩哔哩",
         "label": "BILI",
-        "detail": "B 站音频、多 P 展开与关联 MV 音源插件",
+        "detail": "B 站音频、多 P 展开、收藏夹歌单与关联 MV 音源插件",
         "order": 30
     },
     "library": {
-        "columns": ["搜索结果"],
-        "lanes": 1
+        "columns": ["搜索结果", "喜欢的歌曲", "我的收藏夹", "订阅收藏夹"],
+        "lanes": 4
     },
     "search": {
         "enabled": true,
@@ -45,6 +55,17 @@
             "best": "hires"
         }
     },
+    "login": {
+        "required": false,
+        "methods": [
+            { "id": "qr", "type": "qr", "label": "扫码登录" }
+        ],
+        "pollIntervalMs": 2000,
+        "pollTimeoutMs": 180000,
+        "failureMessages": {
+            "expired": "二维码已过期，请刷新重试"
+        }
+    },
     "capabilities": {
         "search": true,
         "suggest": true,
@@ -53,12 +74,12 @@
         "playback": true,
         "preview": true,
         "lyrics": true,
-        "account": false,
-        "login": false,
+        "account": true,
+        "login": true,
         "vip": false,
         "discover": false,
         "categories": false,
-        "userPlaylists": false,
+        "userPlaylists": true,
         "likedSongs": false,
         "likedAlbums": false,
         "mv": true,
@@ -75,6 +96,12 @@
         "playback": true,
         "preview": true,
         "lyrics": true,
+        "account": true,
+        "loginBegin": true,
+        "loginPoll": true,
+        "loginCancel": true,
+        "logout": true,
+        "userPlaylists": true,
         "mv": true,
         "mvVersions": true,
         "capabilities": true
@@ -96,18 +123,20 @@
     },
     "cache": {
         "namespace": "bilibili",
-        "version": "0.1.0-1",
+        "version": "0.2.0-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 1800,
             "songs": 3600,
+            "userPlaylists": 300,
             "playback": 0,
             "preview": 0,
             "mv": 0
         },
         "diskOperations": ["search", "detail"],
         "disk": "guest",
-        "maxEntries": 64
+        "maxEntries": 64,
+        "invalidateOn": ["login", "logout"]
     },
     "links": {
         "parse": true,
@@ -115,5 +144,10 @@
         "webTemplates": {
             "song": "https://www.bilibili.com/video/{id}"
         }
+    },
+    "strings": {
+        "loginHint": "可选扫码登录，解锁收藏夹歌单与高码率音频",
+        "scanHint": "请使用哔哩哔哩 App 扫码并确认登录",
+        "accountNote": "账号凭据由客户端安全保存"
     }
 }

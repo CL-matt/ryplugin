@@ -6,7 +6,7 @@
 
 | 插件 ID | 版本 | 状态 | 核心能力 |
 | --- | --- | --- | --- |
-| `bilibili` | `0.1.0` | 已实现 | WBI 搜索、直接粘贴 BV 号、多 P 拆分、UP 主投稿与公开收藏夹展开、DASH 多档位音频流、本地防盗链代理（支持 `Range` 与 `206 Partial Content`）、关联 MV、CC/AI 字幕转歌词、替代音源 |
+| `bilibili` | `0.2.0` | 已实现 | WBI 搜索、直接粘贴 BV 号、多 P 拆分、UP 主投稿、扫码登录、个人收藏夹与订阅合集当歌单、DASH 多档位音频流、本地防盗链代理（支持 `Range` 与 `206 Partial Content`）、412 风控票据与无头浏览器刷新、关联 MV、CC/AI 字幕转歌词、替代音源 |
 | `youtube` | 规划中 | 待开发 | `youtubei.js` 实时流解析、系统代理转发、macOS AAC 兼容、本地无头浏览器 PO Token |
 
 ## 目录结构
@@ -21,7 +21,8 @@ ryplugin/
 │   ├── src/
 │   │   ├── index.mjs           # 插件入口 create(host) 与 dispatchNative 分派
 │   │   ├── api.mjs             # B 站 Web/Player/Space/Fav 接口封装
-│   │   ├── wbi.mjs             # WBI 签名与匿名 buvid3/buvid4 缓存
+│   │   ├── wbi.mjs             # WBI 签名、匿名 buvid3/buvid4 与 GenWebTicket 票据缓存
+│   │   ├── browser.mjs         # 412 风控时按需拉起本机 Edge/Chrome 获取 Cookie
 │   │   ├── proxy.mjs           # 模块级单例 127.0.0.1 防盗链与 Range 代理
 │   │   └── mapper.mjs          # 曲目、歌手、歌单、音频流、MV 与歌词数据映射
 │   └── tests/
@@ -54,14 +55,16 @@ npm run test:bilibili
 npm run build:bilibili
 ```
 
-构建完成后会在 `dist/` 目录生成 `bilibili-0.1.0.rhineplugin`，脚本会自动执行单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、依赖图检查及 ZIP32 包回读校验。
+构建完成后会在 `dist/` 目录生成 `bilibili-0.2.0.rhineplugin`，脚本会自动执行单文件 `esbuild` 捆绑、`sha256` 与 `files[]` 清单写入、依赖图检查及 ZIP32 包回读校验。
 
 ## 在 Rhine-Music-Database 中安装与使用
 
 1. 打开 `Rhine-Music-Database` 桌面客户端，进入插件管理界面。
-2. 选择导入本地插件，选中 `ryplugin/dist/bilibili-0.1.0.rhineplugin` 并确认启用。
-3. 启用后即可在主面板中使用以下功能：
-   - **搜索与链接解析**：在搜索框输入关键词、UP 主名称，或直接粘贴 BV 号、`bilibili.com/video/BV...`、UP 主空间链接与公开收藏夹链接。
+2. 选择导入本地插件，选中 `ryplugin/dist/bilibili-0.2.0.rhineplugin` 并确认启用。
+3. 进入 **设置** -> **音乐来源**，点击切换当前来源为 **哔哩哔哩**。
+4. 切换后即可在主面板中使用以下功能：
+   - **扫码登录与收藏夹歌单**：点击登录使用哔哩哔哩 App 扫码确认，登录成功后「我的收藏夹」与「订阅收藏夹」栏会自动列出个人创建的收藏夹及订阅的收藏夹/合集（含私密收藏夹），点击即可当作歌单浏览和播放。
+   - **搜索与链接解析**：在搜索框输入关键词、UP 主名称，或直接粘贴 BV 号、`bilibili.com/video/BV...`、UP 主空间链接与收藏夹链接。
    - **多 P 展开**：查看多 P 视频详情时，各分 P 会自动拆分为独立曲目加入列表。
    - **音质切换**：支持 `standard`（64k）、`hq`（132k）、`lossless`（192k）与 `hires`（Hi-Res / 无损），系统在缺失目标档位时自动选用最高可用音频流。
    - **关联 MV 与歌词**：播放 B 站曲目时可在 MV 窗口观看对应视频流（支持清晰度切换）；存在 CC 或 AI 字幕时自动转为时间轴歌词，无字幕时交由主程序跨平台歌词匹配补充。
@@ -70,4 +73,4 @@ npm run build:bilibili
 ## 平台兼容与实现说明
 
 - **B 站防盗链与 macOS AVPlayer 兼容**：`Rhine-Music-Database` 媒体传输层不向第三方插件开放自定义 `Referer` 请求头。`bilibili` 插件在 `MusicBridge` Worker 进程内维护模块级单例 HTTP 代理（监听 `127.0.0.1` 随机端口并调用 `server.unref()`），自动补齐 `Referer: https://www.bilibili.com/` 与浏览器 `User-Agent`，同时原样转发 `Range` / `If-Range` 并保留上游 `206 Partial Content`、`Content-Range` 与 `Accept-Ranges`，确保 Windows/Linux 的 FFmpeg 与 macOS 的 AVPlayer 均可正常播放与拖拽进度。
-- **权限与账号范围**：当前 `bilibili@0.1.0` 为免登录模式，仅访问公开视频、公开 UP 主投稿与公开收藏夹，不包含扫码登录或个人私有收藏夹读写。
+- **HTTP 412 风控处理与浏览器探测顺序**：请求默认自动补齐首页 `b_nut`、`/x/frontend/finger/spi` 的 `buvid3`/`buvid4`、`GenWebTicket` 的 `bili_ticket` 以及空间接口 `dm_img_*` 参数；若仍返回 HTTP 412，插件会通过 `puppeteer-core` 按需无头启动本机浏览器提取风控 Cookie 并立即关闭浏览器（Windows 依次查找 Edge、Chrome；macOS 依次查找 Chrome、Edge、Chromium；Linux 依次查找 Chrome、Chromium、Edge；也可通过环境变量 `RHINE_BROWSER_EXECUTABLE` 指定路径）。

@@ -2,13 +2,17 @@ import { createBilibiliApi } from './api.mjs';
 import {
     cleanText,
     extractBvid,
+    mapCollectedFavFolderToPlaylist,
+    mapCreatedFavFolderToPlaylist,
     mapFavMediaToTrack,
     mapSearchUserToArtist,
     mapSearchVideoToTrack,
+    mapSeasonArchiveToTrack,
     mapSpaceVideoToTrack,
     mapSubtitlesToLyrics,
     mapViewToTracks,
     normalizeCoverUrl,
+    parseSeasonPlaylistId,
     parseTrackId,
     qnToResolution,
     resolutionToQn,
@@ -33,7 +37,15 @@ function makePage(items, offset, total, rawCount = items.length) {
 export function create(host, options = {}) {
     const manifest = host?.manifest || {};
     const userAgent = manifest?.media?.userAgent || DEFAULT_USER_AGENT;
-    const api = options.api || createBilibiliApi({ fetchImpl: options.fetchImpl, userAgent });
+    const getHostCookies = () => (typeof host?.cookies === 'function' ? host.cookies() : {});
+    const api =
+        options.api ||
+        createBilibiliApi({
+            fetchImpl: options.fetchImpl,
+            userAgent,
+            getHostCookies,
+            browserFetcher: options.browserFetcher,
+        });
     const proxy = options.proxy || getSharedMediaProxy();
 
     async function resolveBvidAndCid(ref) {
@@ -143,6 +155,30 @@ export function create(host, options = {}) {
             }
 
             if (kind === 'playlist') {
+                const season = parseSeasonPlaylistId(id);
+                if (season) {
+                    const data = await api.getSeasonArchives(season.mid, season.seasonId, 1, 30);
+                    const meta = data?.meta || {};
+                    const archives = Array.isArray(data?.archives) ? data.archives : [];
+                    const tracks = archives
+                        .filter((item) => item?.bvid)
+                        .map((item) => mapSeasonArchiveToTrack(item, season.mid));
+                    const playlistEntity = {
+                        provider: 'bilibili',
+                        kind: 'playlist',
+                        id,
+                        key: `bilibili:playlist:${id}`,
+                        title: cleanText(meta?.name) || `合集 ${season.seasonId}`,
+                        artist: 'B 站合集',
+                        artists: [{ id: season.mid, name: 'B 站合集' }],
+                        creatorID: season.mid,
+                        cover: normalizeCoverUrl(meta?.cover),
+                        description: cleanText(meta?.description).slice(0, 20000),
+                        trackCount: Number.isInteger(meta?.total) ? meta.total : tracks.length,
+                    };
+                    return [playlistEntity, tracks, tracks.map((track) => track.id)];
+                }
+
                 const data = await api.getFavoriteResources(id, 1, PAGE_SIZE);
                 const info = data?.info || {};
                 const medias = Array.isArray(data?.medias) ? data.medias : [];
@@ -196,6 +232,21 @@ export function create(host, options = {}) {
             const kind = ref?.kind || 'artist';
             const id = String(ref?.id || '').trim();
             if (kind === 'playlist') {
+                const season = parseSeasonPlaylistId(id);
+                if (season) {
+                    const pageSize = 30;
+                    const pageNum = Math.floor(safeOffset / pageSize) + 1;
+                    const data = await api.getSeasonArchives(season.mid, season.seasonId, pageNum, pageSize);
+                    const archives = Array.isArray(data?.archives) ? data.archives : [];
+                    const tracks = archives
+                        .filter((item) => item?.bvid)
+                        .map((item) => mapSeasonArchiveToTrack(item, season.mid));
+                    const total = Number.isInteger(data?.meta?.total)
+                        ? data.meta.total
+                        : safeOffset + tracks.length;
+                    return makePage(tracks, safeOffset, total, archives.length);
+                }
+
                 const pageNum = Math.floor(safeOffset / PAGE_SIZE) + 1;
                 const data = await api.getFavoriteResources(id, pageNum, PAGE_SIZE);
                 const medias = Array.isArray(data?.medias) ? data.medias : [];
@@ -314,6 +365,93 @@ export function create(host, options = {}) {
                 return null;
             }
             return mapSubtitlesToLyrics(subtitle.body, subtitle.language);
+        },
+
+        async account() {
+            const data = await api.getNavAccount();
+            if (!data?.isLogin || !data?.mid) {
+                throw Object.assign(new Error('未登录或登录已失效'), {
+                    code: 401,
+                    authExpired: true,
+                });
+            }
+            return {
+                uid: String(data.mid),
+                nickname: cleanText(data.uname) || String(data.mid),
+            };
+        },
+
+        async loginBegin() {
+            const data = await api.generateQrCode();
+            if (!data?.qrcode_key || !data?.url) {
+                throw Object.assign(new Error('B 站登录二维码生成失败'), { code: 502 });
+            }
+            return {
+                token: String(data.qrcode_key),
+                qrText: String(data.url),
+                pollIntervalMs: 2000,
+            };
+        },
+
+        async loginPoll(token) {
+            const result = await api.pollQrCode(String(token || ''));
+            if (result.code === 86101) {
+                return { code: 86101, status: 'waiting' };
+            }
+            if (result.code === 86090) {
+                return { code: 86090, status: 'scanned' };
+            }
+            if (result.code === 86038) {
+                return { code: 86038, status: 'expired', message: '二维码已过期' };
+            }
+            if (result.code === 0) {
+                if (result.setCookies.length > 0 && typeof host?.acceptCookies === 'function') {
+                    host.acceptCookies(JSON.stringify(result.setCookies));
+                }
+                return { code: 200, status: 'confirmed' };
+            }
+            return {
+                code: result.code || 500,
+                status: 'expired',
+                message: result.message || '扫码登录失败',
+            };
+        },
+
+        async loginCancel() {
+            return {};
+        },
+
+        async logout() {
+            return {};
+        },
+
+        async userPlaylists(uid) {
+            const cookies = getHostCookies();
+            const targetUid = String(uid || cookies?.DedeUserID || '').trim();
+            if (!targetUid) {
+                throw Object.assign(new Error('请先登录 B 站账号查看收藏夹'), {
+                    code: 401,
+                    authExpired: true,
+                });
+            }
+
+            const [createdData, collectedData] = await Promise.all([
+                api.getCreatedFavFolders(targetUid),
+                api.getCollectedFavFolders(targetUid, 1, PAGE_SIZE).catch(() => ({ list: [] })),
+            ]);
+
+            const createdList = Array.isArray(createdData?.list) ? createdData.list : [];
+            const collectedList = Array.isArray(collectedData?.list) ? collectedData.list : [];
+
+            const items = [
+                ...createdList
+                    .filter((folder) => folder?.id)
+                    .map((folder) => mapCreatedFavFolderToPlaylist(folder, targetUid)),
+                ...collectedList
+                    .filter((folder) => folder?.id)
+                    .map(mapCollectedFavFolderToPlaylist),
+            ];
+            return makePage(items, 0, items.length, items.length);
         },
 
         async capabilities() {
