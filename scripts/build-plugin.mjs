@@ -1,0 +1,100 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
+
+const require = createRequire(import.meta.url);
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const rhineRoot = path.resolve(rootDir, '..', 'Rhine-Music-Database');
+const { packPlugin, verifyPackage } = require(
+    path.join(rhineRoot, 'MusicBridge', 'plugin-package.cjs'),
+);
+
+function sha256Hex(buffer) {
+    return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+async function validateDependencies(directory, manifest, files) {
+    const result = await esbuild.build({
+        absWorkingDir: directory,
+        entryPoints: [manifest.entry.file],
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        target: 'node18',
+        write: false,
+        metafile: true,
+        logLevel: 'silent',
+    });
+    const allowed = new Set(files);
+    for (const filename of Object.keys(result.metafile.inputs)) {
+        if (!allowed.has(filename)) {
+            throw new Error(`插件入口依赖未包含在文件清单中: ${filename}`);
+        }
+    }
+}
+
+async function buildAndPack(pluginId) {
+    const sourceDir = path.join(rootDir, pluginId);
+    const manifestPath = path.join(sourceDir, 'manifest.json');
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    const entrySource = manifest.runtime?.sourceEntry || 'src/index.mjs';
+    const entryOutput = manifest.entry?.file || 'plugin.cjs';
+
+    const stageDir = path.join(rootDir, 'dist', pluginId);
+    await fs.rm(stageDir, { recursive: true, force: true });
+    await fs.mkdir(stageDir, { recursive: true });
+
+    const outFile = path.join(stageDir, entryOutput);
+    await esbuild.build({
+        absWorkingDir: sourceDir,
+        entryPoints: [entrySource],
+        outfile: outFile,
+        bundle: true,
+        format: 'cjs',
+        platform: 'node',
+        target: 'node18',
+        logLevel: 'info',
+    });
+
+    const bundleBytes = await fs.readFile(outFile);
+    const entryMeta = {
+        file: entryOutput,
+        sha256: sha256Hex(bundleBytes),
+        size: bundleBytes.length,
+    };
+    const stagedManifest = {
+        ...manifest,
+        entry: entryMeta,
+        files: [
+            {
+                path: entryOutput,
+                sha256: entryMeta.sha256,
+                size: entryMeta.size,
+            },
+        ],
+    };
+    await fs.writeFile(
+        path.join(stageDir, 'manifest.json'),
+        JSON.stringify(stagedManifest, null, 4) + '\n',
+        'utf8',
+    );
+
+    const archiveOut = path.join(rootDir, 'dist', `${pluginId}-${manifest.version}.rhineplugin`);
+    await packPlugin(stageDir, archiveOut, { validateDependencies });
+    const verified = await verifyPackage(archiveOut);
+    console.log(`已打包并验证 ${verified.manifest.id}@${verified.manifest.version} -> ${archiveOut}`);
+}
+
+const pluginId = process.argv[2];
+if (!pluginId) {
+    console.error('用法: node scripts/build-plugin.mjs <plugin-id>');
+    process.exit(1);
+}
+
+buildAndPack(pluginId).catch((error) => {
+    console.error(error.stack || error.message);
+    process.exit(1);
+});

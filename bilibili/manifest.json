@@ -1,0 +1,119 @@
+{
+    "schemaVersion": 2,
+    "apiVersion": "2.1",
+    "id": "bilibili",
+    "version": "0.1.0",
+    "kind": "third-party",
+    "publisher": "ryplugin",
+    "requiresClient": ">=0.4.0",
+    "requiresHost": ">=2.0 <3.0",
+    "license": "MIT",
+    "entry": {
+        "file": "plugin.cjs"
+    },
+    "runtime": {
+        "platforms": ["windows", "macos", "linux"],
+        "hosting": ["module", "worker"],
+        "sourceEntry": "src/index.mjs",
+        "bundled": true
+    },
+    "display": {
+        "name": "哔哩哔哩",
+        "label": "BILI",
+        "detail": "B 站音频、多 P 展开与关联 MV 音源插件",
+        "order": 30
+    },
+    "library": {
+        "columns": ["搜索结果"],
+        "lanes": 1
+    },
+    "search": {
+        "enabled": true,
+        "maxQueryLength": 100,
+        "suggest": true,
+        "parseLinks": true
+    },
+    "quality": {
+        "default": "hq",
+        "options": [
+            { "id": "standard", "label": "标准 64k", "tier": "standard" },
+            { "id": "hq", "label": "高清 132k", "tier": "hq" },
+            { "id": "lossless", "label": "极高 192k", "tier": "lossless" },
+            { "id": "hires", "label": "Hi-Res / 无损", "tier": "hires" }
+        ],
+        "aliases": {
+            "best": "hires"
+        }
+    },
+    "capabilities": {
+        "search": true,
+        "suggest": true,
+        "resolveLink": true,
+        "detail": true,
+        "playback": true,
+        "preview": true,
+        "lyrics": true,
+        "account": false,
+        "login": false,
+        "vip": false,
+        "discover": false,
+        "categories": false,
+        "userPlaylists": false,
+        "likedSongs": false,
+        "likedAlbums": false,
+        "mv": true,
+        "officialPlayback": false,
+        "alternativeSource": true
+    },
+    "operations": {
+        "search": true,
+        "suggest": true,
+        "resolveLink": true,
+        "songs": true,
+        "detail": true,
+        "trackPage": true,
+        "playback": true,
+        "preview": true,
+        "lyrics": true,
+        "mv": true,
+        "mvVersions": true,
+        "capabilities": true
+    },
+    "lyrics": {
+        "sources": ["bilibili"],
+        "fallback": [],
+        "matchMode": "fuzzy",
+        "rateLimitMs": 300,
+        "retryDelaysMs": []
+    },
+    "media": {
+        "hosts": ["127.0.0.1", "*.bilivideo.com", "*.hdslb.com", "*.akamaized.net"],
+        "alternativeHosts": ["127.0.0.1", "*.bilivideo.com", "*.hdslb.com"],
+        "coverHosts": ["*.hdslb.com", "i0.hdslb.com", "i1.hdslb.com", "i2.hdslb.com"],
+        "allowHttp": true,
+        "schemePolicy": "http-or-https",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    },
+    "cache": {
+        "namespace": "bilibili",
+        "version": "0.1.0-1",
+        "ttlByOperation": {
+            "search": 300,
+            "detail": 1800,
+            "songs": 3600,
+            "playback": 0,
+            "preview": 0,
+            "mv": 0
+        },
+        "diskOperations": ["search", "detail"],
+        "disk": "guest",
+        "maxEntries": 64
+    },
+    "links": {
+        "parse": true,
+        "patterns": ["bilibili.com", "b23.tv"],
+        "webTemplates": {
+            "song": "https://www.bilibili.com/video/{id}"
+        }
+    }
+}

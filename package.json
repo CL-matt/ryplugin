@@ -1,0 +1,14 @@
+{
+    "name": "ryplugin",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "license": "MIT",
+    "scripts": {
+        "build:bilibili": "node scripts/build-plugin.mjs bilibili",
+        "test:bilibili": "node --test bilibili/tests/*.test.mjs"
+    },
+    "devDependencies": {
+        "esbuild": "^0.28.2"
+    }
+}

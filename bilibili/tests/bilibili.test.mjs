@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { create } from '../src/index.mjs';
+import { createMediaProxy } from '../src/proxy.mjs';
+import { getMixinKey, signWbiParams } from '../src/wbi.mjs';
+
+const require = createRequire(import.meta.url);
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const rhineModels = require(
+    path.resolve(testDir, '../../../Rhine-Music-Database/MusicBridge/plugins/sdk/models.cjs'),
+);
+
+const manifest = require('../manifest.json');
+
+test('WBI 签名生成稳定的 mixin_key、过滤特殊字符并计算 w_rid', () => {
+    const imgKey = '7cd084941338484aae1ad9425b84077c';
+    const subKey = '4932caff0ff746eab6f01bf08b70ac45';
+    assert.equal(getMixinKey(imgKey + subKey), 'ea1db124af3c7062474693fa704f4ff8');
+    const signed = signWbiParams(
+        { foo: "114!()'*" , bar: '514', baz: '1919810' },
+        imgKey,
+        subKey,
+        1702204169,
+    );
+    assert.equal(
+        signed,
+        'bar=514&baz=1919810&foo=114&wts=1702204169&w_rid=6149fdadf571698ca7e6a567265cd0ee',
+    );
+});
+
+test('本地媒体代理补齐 Referer 并原样转发 Range 与 206 响应', async () => {
+    const payload = Buffer.from('0123456789');
+    let receivedHeaders = null;
+    const upstream = http.createServer((req, res) => {
+        receivedHeaders = req.headers;
+        const range = req.headers.range;
+        if (range === 'bytes=2-5') {
+            res.writeHead(206, {
+                'Content-Type': 'audio/mp4',
+                'Content-Range': 'bytes 2-5/10',
+                'Content-Length': '4',
+                'Accept-Ranges': 'bytes',
+                ETag: '"test-etag"',
+            });
+            res.end(payload.subarray(2, 6));
+            return;
+        }
+        res.writeHead(200, {
+            'Content-Type': 'audio/mp4',
+            'Content-Length': String(payload.length),
+            'Accept-Ranges': 'bytes',
+        });
+        res.end(payload);
+    });
+    await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = upstream.address().port;
+
+    const proxy = createMediaProxy();
+    try {
+        const proxyUrl = await proxy.registerUrl(`http://127.0.0.1:${upstreamPort}/audio.m4s`);
+        const response = await fetch(proxyUrl, {
+            headers: { Range: 'bytes=2-5' },
+        });
+        assert.equal(response.status, 206);
+        assert.equal(response.headers.get('content-range'), 'bytes 2-5/10');
+        assert.equal(response.headers.get('accept-ranges'), 'bytes');
+        assert.equal(await response.text(), '2345');
+        assert.equal(receivedHeaders.referer, 'https://www.bilibili.com/');
+        assert.equal(receivedHeaders.range, 'bytes=2-5');
+
+        const missing = await fetch(proxyUrl.replace(/\/stream\/.+$/, '/stream/00000000000000000000000000000000'));
+        assert.equal(missing.status, 404);
+    } finally {
+        await proxy.close();
+        await new Promise((resolve) => upstream.close(resolve));
+    }
+});
+
+test('插件全部核心操作输出通过 Rhine models.cjs 校验', async () => {
+    const mockApi = {
+        async searchByType(keyword, searchType) {
+            if (searchType === 'bili_user') {
+                return {
+                    numResults: 1,
+                    result: [{ mid: 12345, uname: '测试 UP 主', upic: '//i0.hdslb.com/a.jpg', videos: 3 }],
+                };
+            }
+            return {
+                numResults: 1,
+                result: [
+                    {
+                        bvid: 'BV1xx411c7mD',
+                        aid: 1001,
+                        title: '<em class="keyword">测试</em>歌曲',
+                        author: '测试 UP 主',
+                        mid: 12345,
+                        pic: '//i0.hdslb.com/cover.jpg',
+                        duration: '03:45',
+                        pubdate: 1700000000,
+                        play: 999,
+                    },
+                ],
+            };
+        },
+        async getSearchSuggest() {
+            return ['测试歌曲', '测试合集'];
+        },
+        async getVideoView(bvid) {
+            return {
+                bvid,
+                cid: 111,
+                title: '多 P 专辑视频',
+                pic: 'https://i0.hdslb.com/cover.jpg',
+                desc: '测试简介',
+                pubdate: 1700000000,
+                duration: 400,
+                owner: { mid: 12345, name: '测试 UP 主' },
+                pages: [
+                    { cid: 111, page: 1, part: '第一首', duration: 180 },
+                    { cid: 222, page: 2, part: '第二首', duration: 220 },
+                ],
+            };
+        },
+        async getPlayUrl(_bvid, _cid, { fnval }) {
+            if (fnval === 1) {
+                return {
+                    quality: 80,
+                    accept_quality: [80, 64, 32],
+                    durl: [{ url: 'https://upos.bilivideo.com/video.mp4' }],
+                };
+            }
+            return {
+                dash: {
+                    audio: [
+                        { id: 30216, bandwidth: 64000, baseUrl: 'https://upos.bilivideo.com/64k.m4s' },
+                        { id: 30280, bandwidth: 192000, baseUrl: 'https://upos.bilivideo.com/192k.m4s' },
+                    ],
+                },
+            };
+        },
+        async getUserVideos() {
+            return {
+                page: { count: 1 },
+                list: {
+                    vlist: [
+                        {
+                            bvid: 'BV1xx411c7mD',
+                            title: '投稿曲目',
+                            author: '测试 UP 主',
+                            mid: 12345,
+                            pic: 'https://i0.hdslb.com/cover.jpg',
+                            length: '04:00',
+                            created: 1700000000,
+                        },
+                    ],
+                },
+            };
+        },
+        async getFavoriteResources() {
+            return {
+                info: { title: '公开收藏夹', media_count: 1, upper: { mid: 12345, name: '测试 UP 主' } },
+                medias: [
+                    {
+                        bvid: 'BV1xx411c7mD',
+                        title: '收藏曲目',
+                        upper: { mid: 12345, name: '测试 UP 主' },
+                        cover: 'https://i0.hdslb.com/cover.jpg',
+                        duration: 210,
+                        pubtime: 1700000000,
+                    },
+                ],
+            };
+        },
+        async getPlayerSubtitles() {
+            return {
+                language: 'zh-CN',
+                body: [
+                    { from: 1.5, to: 3.2, content: '第一句字幕' },
+                    { from: 4.0, to: 6.5, content: '第二句字幕' },
+                ],
+            };
+        },
+    };
+
+    const proxy = createMediaProxy();
+    try {
+        const runtime = create({ manifest }, { api: mockApi, proxy });
+
+        const searchResult = await runtime.dispatchNative('search', ['测试', 'song', 0]);
+        rhineModels.assertValid('search', rhineModels.normalizePluginResult('search', searchResult));
+        assert.equal(searchResult.items[0].title, '测试歌曲');
+        assert.equal(searchResult.items[0].duration, 225000);
+
+        const directBvSearch = await runtime.dispatchNative('search', ['https://www.bilibili.com/video/BV1xx411c7mD', 'song', 0]);
+        rhineModels.assertValid('search', rhineModels.normalizePluginResult('search', directBvSearch));
+        assert.equal(directBvSearch.items.length, 2);
+
+        const detailResult = await runtime.dispatchNative('detail', [{ kind: 'song', id: 'BV1xx411c7mD' }]);
+        rhineModels.assertValid('detail', rhineModels.normalizePluginResult('detail', detailResult));
+        assert.equal(detailResult[1].length, 2);
+        assert.equal(detailResult[1][1].id, 'BV1xx411c7mD_222');
+
+        const playbackResult = await runtime.dispatchNative('playback', [detailResult[1][0], 'lossless', false]);
+        rhineModels.assertValid('playback', playbackResult);
+        assert.match(playbackResult.url, /^http:\/\/127\.0\.0\.1:\d+\/stream\/[a-f0-9]{32}$/);
+        assert.equal(playbackResult.tier, 'lossless');
+
+        const mvResult = await runtime.dispatchNative('mv', [detailResult[1][0]]);
+        rhineModels.assertValid('mv', mvResult);
+        assert.match(mvResult.url, /^http:\/\/127\.0\.0\.1:\d+\/stream\/[a-f0-9]{32}$/);
+        assert.equal(mvResult.resolution, 1080);
+
+        const mvVersionsResult = await runtime.dispatchNative('mvVersions', [detailResult[1][0]]);
+        rhineModels.assertValid('mvVersions', mvVersionsResult);
+        assert.equal(mvVersionsResult.versions[0].id, 'BV1xx411c7mD');
+
+        const lyricsResult = await runtime.dispatchNative('lyrics', [detailResult[1][0]]);
+        rhineModels.assertValid('lyrics', rhineModels.normalizeLyricsRomanization(lyricsResult));
+        assert.equal(lyricsResult.lines.length, 2);
+        assert.equal(lyricsResult.lines[0].startMs, 1500);
+
+        const resolvedLink = await runtime.dispatchNative('resolveLink', ['https://www.bilibili.com/video/BV1xx411c7mD']);
+        rhineModels.assertValid('resolveLink', resolvedLink);
+        assert.deepEqual(resolvedLink, { provider: 'bilibili', kind: 'song', id: 'BV1xx411c7mD' });
+    } finally {
+        await proxy.close();
+    }
+});
