@@ -194,6 +194,7 @@ export async function fetchYoutubePoTokenViaBrowser({
     proxyUrl = '',
     timeoutMs = 15000,
     env = process.env,
+    preference = '',
 } = {}) {
     if (cachedPoSession && cachedPoSession.expiresAt > Date.now()) {
         return cachedPoSession;
@@ -201,7 +202,7 @@ export async function fetchYoutubePoTokenViaBrowser({
     if (inFlightPoToken) {
         return inFlightPoToken;
     }
-    const executablePath = findBrowserExecutable(env);
+    const executablePath = findBrowserExecutable(env, process.platform, preference);
     if (!executablePath) {
         return null;
     }
@@ -282,7 +283,11 @@ export async function fetchYoutubePoTokenViaBrowser({
 
 export async function getYoutubeClient(host, { withPoToken = false } = {}) {
     const proxyUrl = await resolveProxyUrl(host);
-    const poSession = withPoToken ? await fetchYoutubePoTokenViaBrowser({ proxyUrl }) : cachedPoSession;
+    const hostEnv = typeof host?.env === 'function' ? host.env() : {};
+    const preference = hostEnv?.RHINE_BROWSER_PREFERENCE || '';
+    const poSession = withPoToken
+        ? await fetchYoutubePoTokenViaBrowser({ proxyUrl, preference })
+        : cachedPoSession;
 
     if (cachedInnertube && cachedProxyUrl === proxyUrl && (!withPoToken || !poSession?.poToken)) {
         return cachedInnertube;

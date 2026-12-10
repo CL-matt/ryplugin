@@ -228,10 +228,12 @@ export async function ensureAnonymousSession(
 export async function refreshSessionViaBrowser(
     userAgent = DEFAULT_USER_AGENT,
     browserFetcher = fetchBilibiliCookiesViaBrowser,
+    preference = '',
 ) {
     const cookies = await browserFetcher({
         url: BILIBILI_REFERER,
         userAgent,
+        preference,
     });
     if (cookies && Object.keys(cookies).length > 0) {
         mergeSessionCookies(cookies);

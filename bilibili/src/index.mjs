@@ -37,6 +37,8 @@ function makePage(items, offset, total, rawCount = items.length) {
 
 export function create(host, options = {}) {
     const manifest = host?.manifest || {};
+    const hostEnv = typeof host?.env === 'function' ? host.env() : {};
+    const browserPreference = options.browserPreference || hostEnv?.RHINE_BROWSER_PREFERENCE || '';
     const userAgent = manifest?.media?.userAgent || DEFAULT_USER_AGENT;
     const getHostCookies = () => (typeof host?.cookies === 'function' ? host.cookies() : {});
     const api =
@@ -46,6 +48,7 @@ export function create(host, options = {}) {
             userAgent,
             getHostCookies,
             browserFetcher: options.browserFetcher,
+            browserPreference,
         });
     const proxy = options.proxy || getSharedMediaProxy();
 

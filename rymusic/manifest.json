@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "rymusic",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "kind": "third-party",
     "publisher": "ryplugin",
     "requiresClient": ">=0.4.0",
@@ -17,12 +17,21 @@
         "sourceEntry": "src/index.mjs",
         "bundled": true,
         "env": {
-            "RHINE_RYMUSIC_DATA_DIR": "$dataDir"
+            "RHINE_RYMUSIC_DATA_DIR": "$dataDir",
+            "RHINE_BROWSER_PREFERENCE": "$variant"
         }
     },
     "credentials": {
         "namespace": "rymusic",
         "shape": "opaque",
+        "variants": [
+            { "id": "auto", "label": "自动选择浏览器" },
+            { "id": "chrome", "label": "Chrome" },
+            { "id": "edge", "label": "Edge" },
+            { "id": "brave", "label": "Brave" },
+            { "id": "chromium", "label": "Chromium" }
+        ],
+        "variantPreference": "rymusic-browser",
         "auth": {
             "anyOf": [
                 { "cookie": "SESSDATA" }
@@ -173,7 +182,7 @@
     },
     "cache": {
         "namespace": "rymusic",
-        "version": "0.1.0-1",
+        "version": "0.1.1-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 600,

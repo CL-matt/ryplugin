@@ -48,6 +48,7 @@ export function createBilibiliApi({
     userAgent = DEFAULT_USER_AGENT,
     getHostCookies = () => ({}),
     browserFetcher,
+    browserPreference = '',
 } = {}) {
     async function requestJson(url, { withSession = true, _retried412 = false } = {}) {
         const hostCookies = getHostCookies() || {};
@@ -71,7 +72,11 @@ export function createBilibiliApi({
 
         const response = await fetchImpl(url, { headers });
         if (response.status === 412 && withSession && !_retried412) {
-            const refreshed = await refreshSessionViaBrowser(userAgent, browserFetcher);
+            const refreshed = await refreshSessionViaBrowser(
+                userAgent,
+                browserFetcher,
+                browserPreference,
+            );
             if (refreshed) {
                 return requestJson(url, { withSession, _retried412: true });
             }
@@ -87,7 +92,11 @@ export function createBilibiliApi({
         if (typeof payload?.code === 'number' && payload.code !== 0) {
             const upstreamCode = payload.code;
             if (upstreamCode === -412 && withSession && !_retried412) {
-                const refreshed = await refreshSessionViaBrowser(userAgent, browserFetcher);
+                const refreshed = await refreshSessionViaBrowser(
+                    userAgent,
+                    browserFetcher,
+                    browserPreference,
+                );
                 if (refreshed) {
                     return requestJson(url, { withSession, _retried412: true });
                 }

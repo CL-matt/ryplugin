@@ -2,51 +2,97 @@ import fs from 'node:fs';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 
-const WINDOWS_CANDIDATES = [
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-];
+const BROWSER_PATHS = {
+    win32: {
+        edge: [
+            'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+            'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+        ],
+        chrome: [
+            'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+            'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+        ],
+        brave: [
+            'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+            'C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+        ],
+        chromium: [
+            'C:\\Program Files\\Chromium\\Application\\chrome.exe',
+        ],
+    },
+    darwin: {
+        chrome: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'],
+        edge: ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
+        brave: ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'],
+        chromium: ['/Applications/Chromium.app/Contents/MacOS/Chromium'],
+    },
+    linux: {
+        chrome: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'],
+        edge: ['/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable'],
+        brave: ['/usr/bin/brave-browser', '/usr/bin/brave'],
+        chromium: ['/usr/bin/chromium', '/usr/bin/chromium-browser'],
+    },
+};
 
-const MACOS_CANDIDATES = [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-];
-
-const LINUX_CANDIDATES = [
-    '/usr/bin/google-chrome',
-    '/usr/bin/google-chrome-stable',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-    '/usr/bin/microsoft-edge',
-];
+const DEFAULT_ORDER = {
+    win32: ['edge', 'chrome', 'brave', 'chromium'],
+    darwin: ['chrome', 'edge', 'brave', 'chromium'],
+    linux: ['chrome', 'chromium', 'edge', 'brave'],
+};
 
 let inFlightCookieFetch = null;
 
-export function findBrowserExecutable(env = process.env, platform = process.platform) {
+function candidatesForBrowser(browserKey, platform, env) {
+    const platformMap = BROWSER_PATHS[platform] || BROWSER_PATHS.linux;
+    const list = [...(platformMap[browserKey] || [])];
+    if (platform === 'win32' && env?.LOCALAPPDATA) {
+        if (browserKey === 'edge') {
+            list.push(path.join(env.LOCALAPPDATA, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+        } else if (browserKey === 'chrome') {
+            list.push(path.join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+        } else if (browserKey === 'brave') {
+            list.push(
+                path.join(env.LOCALAPPDATA, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+            );
+        } else if (browserKey === 'chromium') {
+            list.push(path.join(env.LOCALAPPDATA, 'Chromium', 'Application', 'chrome.exe'));
+        }
+    }
+    return list;
+}
+
+export function normalizeBrowserPreference(preference, env = process.env) {
+    const raw = String(preference || env?.RHINE_BROWSER_PREFERENCE || 'auto')
+        .trim()
+        .toLowerCase();
+    if (['edge', 'chrome', 'brave', 'chromium'].includes(raw)) {
+        return raw;
+    }
+    return 'auto';
+}
+
+export function findBrowserExecutable(
+    env = process.env,
+    platform = process.platform,
+    preference = '',
+    existsSync = fs.existsSync,
+) {
     const explicit = env?.RHINE_BROWSER_EXECUTABLE;
-    if (typeof explicit === 'string' && explicit.trim() && fs.existsSync(explicit.trim())) {
+    if (typeof explicit === 'string' && explicit.trim() && existsSync(explicit.trim())) {
         return explicit.trim();
     }
-    const candidates = [];
-    if (platform === 'win32') {
-        candidates.push(...WINDOWS_CANDIDATES);
-        if (env?.LOCALAPPDATA) {
-            candidates.push(
-                path.join(env.LOCALAPPDATA, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-                path.join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-            );
-        }
-    } else if (platform === 'darwin') {
-        candidates.push(...MACOS_CANDIDATES);
-    } else {
-        candidates.push(...LINUX_CANDIDATES);
-    }
-    for (const candidate of candidates) {
-        if (candidate && fs.existsSync(candidate)) {
-            return candidate;
+    const defaultOrder = DEFAULT_ORDER[platform] || DEFAULT_ORDER.linux;
+    const preferred = normalizeBrowserPreference(preference, env);
+    const order =
+        preferred !== 'auto'
+            ? [preferred, ...defaultOrder.filter((item) => item !== preferred)]
+            : defaultOrder;
+
+    for (const browserKey of order) {
+        for (const candidate of candidatesForBrowser(browserKey, platform, env)) {
+            if (candidate && existsSync(candidate)) {
+                return candidate;
+            }
         }
     }
     return '';
@@ -57,11 +103,12 @@ export async function fetchBilibiliCookiesViaBrowser({
     userAgent,
     timeoutMs = 15000,
     env = process.env,
+    preference = '',
 } = {}) {
     if (inFlightCookieFetch) {
         return inFlightCookieFetch;
     }
-    const executablePath = findBrowserExecutable(env);
+    const executablePath = findBrowserExecutable(env, process.platform, preference);
     if (!executablePath) {
         return {};
     }

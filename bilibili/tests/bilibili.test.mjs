@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createBilibiliApi } from '../src/api.mjs';
+import { findBrowserExecutable } from '../src/browser.mjs';
 import { create } from '../src/index.mjs';
 import { createMediaProxy } from '../src/proxy.mjs';
 import { getMixinKey, resetWbiCache, signWbiParams } from '../src/wbi.mjs';
@@ -479,4 +480,31 @@ test('likedSongs、discover 与 categories 输出通过 Rhine models.cjs 校验'
     const categories = await runtime.dispatchNative('categories', []);
     rhineModels.assertValid('categories', categories);
     assert.equal(categories.length, 2);
+});
+
+test('无头浏览器探测按 preference 切换默认浏览器并支持自定义路径', () => {
+    const installed = new Set([
+        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+        'D:\\Custom\\browser.exe',
+    ]);
+    const exists = (p) => installed.has(p);
+
+    assert.equal(
+        findBrowserExecutable({}, 'win32', 'auto', exists),
+        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    );
+    assert.equal(
+        findBrowserExecutable({}, 'win32', 'chrome', exists),
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    );
+    assert.equal(
+        findBrowserExecutable({}, 'win32', 'brave', exists),
+        'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+    );
+    assert.equal(
+        findBrowserExecutable({ RHINE_BROWSER_EXECUTABLE: 'D:\\Custom\\browser.exe' }, 'win32', 'chrome', exists),
+        'D:\\Custom\\browser.exe',
+    );
 });
