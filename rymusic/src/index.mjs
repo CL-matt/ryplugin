@@ -184,35 +184,76 @@ export function create(host, options = {}) {
         return null;
     }
 
-    async function resolveExternalPlayback(ref, qualityId) {
-        const track =
-            ref?.title
-                ? ref
-                : await resolveSingleTrack(ref?.id);
+    function normalizeBiliQuality(qualityId) {
+        if (['standard', 'hq', 'lossless', 'dolby', 'hires', 'best', 'auto'].includes(qualityId)) {
+            return qualityId;
+        }
+        return 'hq';
+    }
+
+    async function playTargetId(targetId, qualityId) {
+        const raw = String(targetId || '').trim();
+        if (raw.startsWith('yt_')) {
+            return yt.resolveYoutubePlayback(raw.slice(3), qualityId, host, store);
+        }
+        return bili.dispatchNative('playback', [
+            { id: stripBiliId('song', raw) },
+            normalizeBiliQuality(qualityId),
+            false,
+        ]);
+    }
+
+    async function resolveExternalPlayback(ref, qualityId = 'hq') {
+        const track = ref?.title ? ref : await resolveSingleTrack(ref?.id);
         if (!track?.title) {
             throw Object.assign(new Error('无法读取导入曲目的标题以匹配音源'), { code: 404 });
         }
-        const query = `${track.title} ${track.artist || ''}`.trim();
 
-        let lastError = null;
-        try {
-            const biliPage = await bili.dispatchNative('search', [query, 'song', 0]);
-            const matched = pickBestMatchedTrack(biliPage?.items || [], track);
-            if (matched) {
-                return await bili.dispatchNative('playback', [matched, qualityId, false]);
+        const savedPreferred = store.getPreferredSource(track.id);
+        if (savedPreferred && qualityId !== 'yt-first') {
+            try {
+                return await playTargetId(savedPreferred.targetId, qualityId);
+            } catch {
+                // 已绑定的版本失效时继续走自动检索。
             }
-        } catch (error) {
-            lastError = error;
         }
 
-        try {
-            const ytTracks = await yt.searchYoutube(query, 'song', host);
-            const matched = pickBestMatchedTrack(ytTracks, track);
-            if (matched?.extensions?.videoId) {
-                return await yt.resolveYoutubePlayback(matched.extensions.videoId, qualityId, host, store);
+        const baseQuery = `${track.title} ${track.artist || ''}`.trim();
+        const isLiveMode = qualityId === 'bili-live';
+        const isYtFirst = qualityId === 'yt-first';
+        const biliQuery = isLiveMode ? `${baseQuery} live 现场` : baseQuery;
+        const matchMode = isLiveMode ? 'live' : 'studio';
+        const biliQuality = normalizeBiliQuality(qualityId);
+
+        const tryBilibili = async () => {
+            const biliPage = await bili.dispatchNative('search', [biliQuery, 'song', 0]);
+            const matched = pickBestMatchedTrack(biliPage?.items || [], track, matchMode);
+            if (!matched) {
+                return null;
             }
-        } catch (error) {
-            lastError = error;
+            return bili.dispatchNative('playback', [matched, biliQuality, false]);
+        };
+
+        const tryYoutube = async () => {
+            const ytTracks = await yt.searchYoutube(baseQuery, 'song', host);
+            const matched = pickBestMatchedTrack(ytTracks, track, matchMode);
+            if (!matched?.extensions?.videoId) {
+                return null;
+            }
+            return yt.resolveYoutubePlayback(matched.extensions.videoId, qualityId, host, store);
+        };
+
+        const order = isYtFirst ? [tryYoutube, tryBilibili] : [tryBilibili, tryYoutube];
+        let lastError = null;
+        for (const attempt of order) {
+            try {
+                const stream = await attempt();
+                if (stream) {
+                    return stream;
+                }
+            } catch (error) {
+                lastError = error;
+            }
         }
 
         throw Object.assign(
@@ -339,7 +380,34 @@ export function create(host, options = {}) {
                 if (!track) {
                     throw Object.assign(new Error('未找到外部单曲'), { code: 404 });
                 }
-                return [track, [track], [track.id]];
+                const query = `${track.title} ${track.artist || ''}`.trim();
+                const [biliSettled, ytSettled] = await Promise.allSettled([
+                    bili.dispatchNative('search', [query, 'song', 0]),
+                    yt.searchYoutube(query, 'song', host),
+                ]);
+                const biliCandidates =
+                    biliSettled.status === 'fulfilled'
+                        ? (biliSettled.value?.items || []).slice(0, 8).map(adaptBiliEntity)
+                        : [];
+                const ytCandidates =
+                    ytSettled.status === 'fulfilled' ? (ytSettled.value || []).slice(0, 3) : [];
+
+                const savedPreferred = store.getPreferredSource(track.id);
+                const tagged = [...biliCandidates, ...ytCandidates].map((candidate) => ({
+                    ...candidate,
+                    extensions: {
+                        ...(candidate.extensions || {}),
+                        preferredFor: track.id,
+                    },
+                }));
+                if (savedPreferred) {
+                    tagged.sort((a, b) =>
+                        a.id === savedPreferred.targetId ? -1 : b.id === savedPreferred.targetId ? 1 : 0,
+                    );
+                }
+                const list = tagged.length > 0 ? tagged : [track];
+                rememberTracks(list);
+                return [track, list, list.map((item) => item.id)];
             }
             if (kind === 'playlist' && id.startsWith('local_pl_')) {
                 const detail = store.getPlaylistDetail(id, currentOwnerUid());
@@ -390,7 +458,34 @@ export function create(host, options = {}) {
                 if (!track) {
                     throw Object.assign(new Error('未找到外部单曲'), { code: 404 });
                 }
-                return [track, [track], [track.id]];
+                const query = `${track.title} ${track.artist || ''}`.trim();
+                const [biliSettled, ytSettled] = await Promise.allSettled([
+                    bili.dispatchNative('search', [query, 'song', 0]),
+                    yt.searchYoutube(query, 'song', host),
+                ]);
+                const biliCandidates =
+                    biliSettled.status === 'fulfilled'
+                        ? (biliSettled.value?.items || []).slice(0, 8).map(adaptBiliEntity)
+                        : [];
+                const ytCandidates =
+                    ytSettled.status === 'fulfilled' ? (ytSettled.value || []).slice(0, 3) : [];
+
+                const savedPreferred = store.getPreferredSource(track.id);
+                const tagged = [...biliCandidates, ...ytCandidates].map((candidate) => ({
+                    ...candidate,
+                    extensions: {
+                        ...(candidate.extensions || {}),
+                        preferredFor: track.id,
+                    },
+                }));
+                if (savedPreferred) {
+                    tagged.sort((a, b) =>
+                        a.id === savedPreferred.targetId ? -1 : b.id === savedPreferred.targetId ? 1 : 0,
+                    );
+                }
+                const list = tagged.length > 0 ? tagged : [track];
+                rememberTracks(list);
+                return [track, list, list.map((item) => item.id)];
             }
             if (kind === 'playlist' && id.startsWith('local_pl_')) {
                 const detail = store.getPlaylistDetail(id, currentOwnerUid());
@@ -415,6 +510,9 @@ export function create(host, options = {}) {
 
         async playback(ref, qualityId = 'hq', alternative = false) {
             const id = String(ref?.id || '').trim();
+            if (ref?.extensions?.preferredFor && id) {
+                store.setPreferredSource(ref.extensions.preferredFor, id, ref.title || '');
+            }
             if (
                 id.startsWith('ncm_song_') ||
                 id.startsWith('qq_song_') ||
@@ -424,13 +522,22 @@ export function create(host, options = {}) {
             }
             const isYoutube = id.startsWith('yt_') || ref?.extensions?.platform === 'youtube';
             try {
+                if (qualityId === 'yt-first' && !isYoutube && ref?.title) {
+                    const ytTracks = await yt
+                        .searchYoutube(`${ref.title} ${ref.artist || ''}`.trim(), 'song', host)
+                        .catch(() => []);
+                    const matched = pickBestMatchedTrack(ytTracks, ref, 'studio');
+                    if (matched?.extensions?.videoId) {
+                        return await yt.resolveYoutubePlayback(matched.extensions.videoId, qualityId, host, store);
+                    }
+                }
                 if (isYoutube) {
                     const videoId = id.startsWith('yt_') ? id.slice(3) : ref?.extensions?.videoId;
                     return await yt.resolveYoutubePlayback(videoId, qualityId, host, store);
                 }
                 return await bili.dispatchNative('playback', [
                     adaptBiliTrackRef(ref),
-                    qualityId,
+                    normalizeBiliQuality(qualityId),
                     alternative,
                 ]);
             } catch (primaryError) {
@@ -440,13 +547,17 @@ export function create(host, options = {}) {
                 const query = `${ref.title} ${ref.artist || ''}`.trim();
                 if (isYoutube) {
                     const biliPage = await bili.dispatchNative('search', [query, 'song', 0]);
-                    const candidate = biliPage?.items?.[0];
+                    const candidate = pickBestMatchedTrack(biliPage?.items || [], ref, 'studio');
                     if (candidate) {
-                        return bili.dispatchNative('playback', [candidate, qualityId, false]);
+                        return bili.dispatchNative('playback', [
+                            candidate,
+                            normalizeBiliQuality(qualityId),
+                            false,
+                        ]);
                     }
                 } else {
                     const ytTracks = await yt.searchYoutube(query, 'song', host).catch(() => []);
-                    const candidate = ytTracks[0];
+                    const candidate = pickBestMatchedTrack(ytTracks, ref, 'studio');
                     if (candidate?.extensions?.videoId) {
                         return yt.resolveYoutubePlayback(candidate.extensions.videoId, qualityId, host, store);
                     }

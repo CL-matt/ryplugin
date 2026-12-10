@@ -299,7 +299,9 @@ export async function fetchQqSong(songmid, fetchImpl = fetch) {
     return mapped;
 }
 
-export function pickBestMatchedTrack(candidates, targetTrack) {
+const LIVE_KEYWORDS = ['live', '现场', '演唱会', '音乐节', '巡演'];
+
+export function pickBestMatchedTrack(candidates, targetTrack, mode = 'studio') {
     if (!Array.isArray(candidates) || candidates.length === 0) {
         return null;
     }
@@ -324,6 +326,13 @@ export function pickBestMatchedTrack(candidates, targetTrack) {
             if (firstArtist && (title.includes(firstArtist) || artist.includes(firstArtist))) {
                 score += 20;
             }
+        }
+        if (mode === 'live') {
+            if (LIVE_KEYWORDS.some((word) => title.includes(word))) {
+                score += 35;
+            }
+        } else if (LIVE_KEYWORDS.some((word) => title.includes(word) && !targetTitle.includes(word))) {
+            score -= 15;
         }
         for (const word of PENALTY_KEYWORDS) {
             if (title.includes(word) && !targetTitle.includes(word)) {

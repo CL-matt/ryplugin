@@ -35,6 +35,7 @@ function defaultState() {
         version: 1,
         liked: [],
         playlists: [],
+        preferredSources: {},
     };
 }
 
@@ -87,6 +88,10 @@ export function createLocalStore(dataDir) {
                 version: 1,
                 liked: Array.isArray(parsed?.liked) ? parsed.liked : [],
                 playlists: Array.isArray(parsed?.playlists) ? parsed.playlists : [],
+                preferredSources:
+                    parsed?.preferredSources && typeof parsed.preferredSources === 'object'
+                        ? parsed.preferredSources
+                        : {},
             };
         } catch {
             return defaultState();
@@ -272,11 +277,51 @@ export function createLocalStore(dataDir) {
         return { applied: true, countDelta: delta };
     }
 
+    function getPreferredSource(trackId) {
+        const key = String(trackId || '').trim();
+        if (!key) {
+            return null;
+        }
+        const entry = readState().preferredSources[key];
+        return entry && typeof entry.targetId === 'string' && entry.targetId ? entry : null;
+    }
+
+    function setPreferredSource(trackId, targetId, title = '') {
+        const key = String(trackId || '').trim();
+        const target = String(targetId || '').trim();
+        if (!key || !target || key === target) {
+            return null;
+        }
+        const state = readState();
+        state.preferredSources[key] = {
+            targetId: target,
+            title: String(title || '').slice(0, 200),
+            updatedAt: Date.now(),
+        };
+        writeState(state);
+        return state.preferredSources[key];
+    }
+
+    function clearPreferredSource(trackId) {
+        const key = String(trackId || '').trim();
+        if (!key) {
+            return;
+        }
+        const state = readState();
+        if (Object.prototype.hasOwnProperty.call(state.preferredSources, key)) {
+            delete state.preferredSources[key];
+            writeState(state);
+        }
+    }
+
     return {
         filePath,
         readYtOAuthTokens,
         writeYtOAuthTokens,
         clearYtOAuthTokens,
+        getPreferredSource,
+        setPreferredSource,
+        clearPreferredSource,
         getLikedTracks,
         getLikedIds,
         getLikedState,

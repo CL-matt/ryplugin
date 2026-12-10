@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "rymusic",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "kind": "third-party",
     "publisher": "ryplugin",
     "requiresClient": ">=0.4.0",
@@ -62,10 +62,13 @@
     "quality": {
         "default": "hq",
         "options": [
-            { "id": "standard", "label": "标准", "tier": "standard" },
-            { "id": "hq", "label": "高清", "tier": "hq" },
-            { "id": "lossless", "label": "极高", "tier": "lossless" },
-            { "id": "hires", "label": "Hi-Res / 无损", "tier": "hires" }
+            { "id": "hires", "label": "B 站原版 · Hi-Res FLAC", "tier": "hires" },
+            { "id": "dolby", "label": "B 站原版 · 杜比全景声", "tier": "hires" },
+            { "id": "lossless", "label": "B 站原版 · 192K AAC", "tier": "lossless" },
+            { "id": "hq", "label": "B 站原版 · 132K 高清", "tier": "hq" },
+            { "id": "bili-live", "label": "B 站 Live 现场优先", "tier": "hq" },
+            { "id": "yt-first", "label": "YouTube 音频流优先", "tier": "hq" },
+            { "id": "standard", "label": "标准 64K 省流", "tier": "standard" }
         ],
         "aliases": {
             "best": "hires"
@@ -190,7 +193,7 @@
     },
     "cache": {
         "namespace": "rymusic",
-        "version": "0.3.0-1",
+        "version": "0.4.0-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 600,

@@ -365,3 +365,115 @@ test('rymusic 支持网易云与 QQ 公开歌单/单曲链接导入并自动匹�
         await fs.rm(tempDir, { recursive: true, force: true });
     }
 });
+
+test('rymusic 支持优先音频流档位与单曲多版本选择记忆', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-prefer-'));
+    const playbackCalls = [];
+    try {
+        const mockHost = {
+            manifest,
+            cookies: () => ({ SESSDATA: 'sess', DedeUserID: '12345' }),
+            env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }),
+        };
+        const ncmTrack = {
+            provider: 'rymusic',
+            kind: 'song',
+            id: 'ncm_song_20001',
+            key: 'rymusic:song:ncm_song_20001',
+            title: '夜曲',
+            artist: '周杰伦',
+            artists: [{ id: 'ncm_ar_6452', name: '周杰伦' }],
+            duration: 226000,
+            extensions: { platform: 'external', source: 'netease', sourceId: '20001' },
+        };
+        const studioBili = {
+            provider: 'bilibili',
+            kind: 'song',
+            id: 'BV1studio0001',
+            key: 'bilibili:song:BV1studio0001',
+            title: '周杰伦 - 夜曲 官方原版 MV',
+            artist: '官方频道',
+            artists: [{ id: '1', name: '官方频道' }],
+            duration: 226000,
+        };
+        const liveBili = {
+            provider: 'bilibili',
+            kind: 'song',
+            id: 'BV1live000002',
+            key: 'bilibili:song:BV1live000002',
+            title: '周杰伦 - 夜曲 演唱会 Live 现场版',
+            artist: '现场合集',
+            artists: [{ id: '2', name: '现场合集' }],
+            duration: 230000,
+        };
+        const mockBiliMulti = {
+            async dispatchNative(operation, args) {
+                if (operation === 'search') {
+                    return { items: [studioBili, liveBili], rawCount: 2, total: 2, more: false };
+                }
+                if (operation === 'playback') {
+                    const [ref, qualityId] = args;
+                    playbackCalls.push({ id: ref.id, qualityId });
+                    return {
+                        url: `http://127.0.0.1:9999/stream/${ref.id}.m4a`,
+                        tier: qualityId === 'dolby' ? 'hires' : 'hq',
+                        qualityId,
+                        format: 'm4a',
+                    };
+                }
+                return {};
+            },
+            async dispose() {},
+        };
+        const mockExternal = {
+            async fetchNeteaseSong() {
+                return ncmTrack;
+            },
+            async fetchNeteasePlaylist() {
+                return [];
+            },
+            async fetchQqPlaylist() {
+                return [];
+            },
+            async fetchQqSong() {
+                return ncmTrack;
+            },
+        };
+
+        const runtime = create(mockHost, {
+            dataDir: tempDir,
+            bili: mockBiliMulti,
+            yt: makeMockYt(),
+            external: mockExternal,
+        });
+
+        // 1. 无记忆时，bili-live 优先命中 Live 现场版
+        const livePlay = await runtime.dispatchNative('playback', [ncmTrack, 'bili-live', false]);
+        assert.match(livePlay.url, /BV1live000002/);
+
+        // 2. 无记忆时，dolby 优先命中原版并传递 dolby 档位
+        const dolbyPlay = await runtime.dispatchNative('playback', [ncmTrack, 'dolby', false]);
+        assert.match(dolbyPlay.url, /BV1studio0001/);
+        assert.equal(playbackCalls[playbackCalls.length - 1].qualityId, 'dolby');
+
+        // 3. 打开单曲详情列出 B 站多个版本与 YouTube 候选，播放其中一个后自动记忆
+        const detail = await runtime.dispatchNative('detail', [{ kind: 'song', id: 'ncm_song_20001' }]);
+        rhineModels.assertValid('detail', rhineModels.normalizePluginResult('detail', detail));
+        assert.equal(detail[1].length, 3);
+        const chosenCandidate = detail[1].find((item) => item.id === 'bili_BV1live000002');
+        assert.ok(chosenCandidate);
+        assert.equal(chosenCandidate.extensions.preferredFor, 'ncm_song_20001');
+
+        await runtime.dispatchNative('playback', [chosenCandidate, 'hq', false]);
+
+        // 4. 后续直接播放 ncm_song_20001（即使选 hq），优先使用用户刚才选定的 Live 版本
+        const rememberedPlay = await runtime.dispatchNative('playback', [ncmTrack, 'hq', false]);
+        assert.match(rememberedPlay.url, /BV1live000002/);
+
+        // 5. 切换为 yt-first 时优先播放 YouTube 音频流
+        const ytFirstPlay = await runtime.dispatchNative('playback', [ncmTrack, 'yt-first', false]);
+        assert.match(ytFirstPlay.url, /googlevideo\.com/);
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+});
