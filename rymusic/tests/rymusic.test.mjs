@@ -477,3 +477,70 @@ test('rymusic 支持优先音频流档位与单曲多版本选择记忆', async 
         await fs.rm(tempDir, { recursive: true, force: true });
     }
 });
+
+test('rymusic 自动解析合集简介时间戳、拼接歌词并持久化磁盘缓存', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-lrc-'));
+    let fetcherCalls = 0;
+    try {
+        const mockHost = {
+            manifest,
+            cookies: () => ({}),
+            env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }),
+        };
+        const compilationDescription = [
+            '周杰伦精选合集：',
+            '00:00 晴天 - 周杰伦',
+            '[04:30] 夜曲 - 周杰伦',
+            '08:15 稻香',
+        ].join('\n');
+
+        const mockSongLrcFetcher = async (title) => {
+            fetcherCalls += 1;
+            if (title === '晴天') {
+                return [
+                    { startMs: 10000, text: '故事的小黄花' },
+                    { startMs: 300000, text: '超出章节应被裁剪' },
+                ];
+            }
+            if (title === '夜曲') {
+                return [{ startMs: 5000, text: '一群嗜血的蚂蚁' }];
+            }
+            return [];
+        };
+
+        const runtime = create(mockHost, {
+            dataDir: tempDir,
+            bili: makeMockBili(),
+            yt: makeMockYt(),
+            songLrcFetcher: mockSongLrcFetcher,
+        });
+
+        const track = {
+            id: 'bili_BV1mix0000001',
+            title: '周杰伦合集',
+            description: compilationDescription,
+            duration: 600000,
+        };
+
+        const firstDoc = await runtime.dispatchNative('lyrics', [track]);
+        rhineModels.assertValid('lyrics', rhineModels.normalizeLyricsRomanization(firstDoc));
+        assert.equal(fetcherCalls, 3);
+        assert.equal(firstDoc.lines[0].startMs, 0);
+        assert.equal(firstDoc.lines[0].text, '♪ 晴天 - 周杰伦');
+        assert.equal(firstDoc.lines[1].startMs, 10000);
+        assert.equal(firstDoc.lines[1].text, '故事的小黄花');
+        // 第二首起始 04:30 = 270000ms，偏移 5000ms = 275000ms，且 300000ms 的越界行已被裁剪
+        assert.equal(firstDoc.lines.some((line) => line.text === '超出章节应被裁剪'), false);
+        assert.equal(
+            firstDoc.lines.some((line) => line.startMs === 275000 && line.text === '一群嗜血的蚂蚁'),
+            true,
+        );
+
+        // 第二次调用直接命中磁盘缓存，不再发起网络请求
+        const secondDoc = await runtime.dispatchNative('lyrics', [track]);
+        assert.equal(fetcherCalls, 3);
+        assert.deepEqual(secondDoc, firstDoc);
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+});

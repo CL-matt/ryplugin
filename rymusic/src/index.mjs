@@ -1,5 +1,6 @@
 import { create as createBilibili } from '../../bilibili/src/index.mjs';
 import { extractBvid, resolveBilibiliLink } from '../../bilibili/src/mapper.mjs';
+import { buildCompilationLyrics, createLyricsCache } from './chapter-lyrics.mjs';
 import {
     fetchNeteasePlaylist,
     fetchNeteaseSong,
@@ -14,6 +15,7 @@ import {
     beginYoutubeDeviceAuth,
     cancelYoutubeDeviceAuth,
     extractYoutubeVideoId,
+    getYoutubeDescription,
     getYoutubeLyrics,
     getYoutubePlaylistDetail,
     getYoutubeTrack,
@@ -131,6 +133,8 @@ export function create(host, options = {}) {
     const hostEnv = typeof host?.env === 'function' ? host.env() : {};
     const dataDir = options.dataDir || hostEnv?.RHINE_RYMUSIC_DATA_DIR || '';
     const store = options.store || createLocalStore(dataDir);
+    const lyricsCache = options.lyricsCache || createLyricsCache(dataDir);
+    const songLrcFetcher = options.songLrcFetcher;
     const bili = options.bili || createBilibili(host, options.biliOptions || {});
     const yt = options.yt || {
         beginYoutubeDeviceAuth,
@@ -142,6 +146,7 @@ export function create(host, options = {}) {
         getYoutubePlaylistDetail,
         resolveYoutubePlayback,
         resolveYoutubeMv,
+        getYoutubeDescription,
         getYoutubeLyrics,
     };
 
@@ -612,12 +617,57 @@ export function create(host, options = {}) {
             ) {
                 return null;
             }
+            const cachedDoc = lyricsCache.get(id);
+            if (cachedDoc) {
+                return cachedDoc;
+            }
+
+            const lrcOptions = songLrcFetcher ? { songLrcFetcher, source: PROVIDER } : { source: PROVIDER };
             if (id.startsWith('yt_') || ref?.extensions?.platform === 'youtube') {
                 const videoId = id.startsWith('yt_') ? id.slice(3) : ref?.extensions?.videoId;
-                return yt.getYoutubeLyrics(videoId, host);
+                let description = String(ref?.description || '');
+                let durationMs = Number(ref?.duration) || 0;
+                if (!description && typeof yt.getYoutubeDescription === 'function') {
+                    const meta = await yt.getYoutubeDescription(videoId, host);
+                    description = meta?.description || '';
+                    durationMs = durationMs || meta?.durationMs || 0;
+                }
+                const compiled = await buildCompilationLyrics(description, durationMs, lrcOptions);
+                if (compiled) {
+                    lyricsCache.set(id, compiled);
+                    return compiled;
+                }
+                const transcriptDoc = await yt.getYoutubeLyrics(videoId, host);
+                if (transcriptDoc) {
+                    lyricsCache.set(id, transcriptDoc);
+                }
+                return transcriptDoc;
+            }
+
+            let description = String(ref?.description || '');
+            let durationMs = Number(ref?.duration) || 0;
+            if (!description && id) {
+                try {
+                    const detail = await bili.dispatchNative('detail', [
+                        { kind: 'song', id: stripBiliId('song', id) },
+                    ]);
+                    description = String(detail?.[0]?.description || '');
+                    durationMs = durationMs || Number(detail?.[0]?.duration) || 0;
+                } catch {
+                    // 详情拉取失败时继续回退字幕接口。
+                }
+            }
+            const compiled = await buildCompilationLyrics(description, durationMs, lrcOptions);
+            if (compiled) {
+                lyricsCache.set(id, compiled);
+                return compiled;
             }
             const doc = await bili.dispatchNative('lyrics', [adaptBiliTrackRef(ref)]);
-            return doc ? { ...doc, source: PROVIDER } : null;
+            const normalized = doc ? { ...doc, source: PROVIDER } : null;
+            if (normalized) {
+                lyricsCache.set(id, normalized);
+            }
+            return normalized;
         },
 
         async account() {

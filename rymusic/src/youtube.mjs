@@ -607,6 +607,20 @@ export async function resolveYoutubeMv(videoId, requestedResolution = 720, host)
     };
 }
 
+export async function getYoutubeDescription(videoId, host) {
+    try {
+        const yt = await getYoutubeClient(host);
+        const info = await yt.getBasicInfo(videoId);
+        const basic = info?.basic_info || {};
+        return {
+            description: String(basic.short_description || ''),
+            durationMs: parseYoutubeDurationMs(basic.duration),
+        };
+    } catch {
+        return { description: '', durationMs: 0 };
+    }
+}
+
 export async function getYoutubeLyrics(videoId, host) {
     try {
         const yt = await getYoutubeClient(host);
