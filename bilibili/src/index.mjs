@@ -5,6 +5,7 @@ import {
     mapCollectedFavFolderToPlaylist,
     mapCreatedFavFolderToPlaylist,
     mapFavMediaToTrack,
+    mapRankingVideoToTrack,
     mapSearchUserToArtist,
     mapSearchVideoToTrack,
     mapSeasonArchiveToTrack,
@@ -289,6 +290,7 @@ export function create(host, options = {}) {
             const proxyUrl = await proxy.registerUrl(selected.upstreamUrl, {
                 referer: BILIBILI_REFERER,
                 userAgent,
+                backupUrls: selected.backupUrls,
             });
             return {
                 url: proxyUrl,
@@ -325,6 +327,7 @@ export function create(host, options = {}) {
             const proxyUrl = await proxy.registerUrl(upstreamUrl, {
                 referer: BILIBILI_REFERER,
                 userAgent,
+                backupUrls: Array.isArray(durl?.backup_url) ? durl.backup_url : [],
             });
             const acceptQuality = Array.isArray(playData?.accept_quality) ? playData.accept_quality : [];
             const availableResolutions = [
@@ -452,6 +455,64 @@ export function create(host, options = {}) {
                     .map(mapCollectedFavFolderToPlaylist),
             ];
             return makePage(items, 0, items.length, items.length);
+        },
+
+        async likedSongs(offset = 0) {
+            const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+            const cookies = getHostCookies();
+            const targetUid = String(cookies?.DedeUserID || '').trim();
+            if (!targetUid) {
+                throw Object.assign(new Error('请先登录 B 站账号查看默认收藏夹'), {
+                    code: 401,
+                    authExpired: true,
+                });
+            }
+            const createdData = await api.getCreatedFavFolders(targetUid);
+            const folders = Array.isArray(createdData?.list) ? createdData.list : [];
+            const defaultFolder =
+                folders.find((folder) => (Number(folder?.attr || 0) & 2) === 0) || folders[0];
+            if (!defaultFolder?.id) {
+                return makePage([], safeOffset, 0, 0);
+            }
+            const pageNum = Math.floor(safeOffset / PAGE_SIZE) + 1;
+            const data = await api.getFavoriteResources(defaultFolder.id, pageNum, PAGE_SIZE);
+            const medias = Array.isArray(data?.medias) ? data.medias : [];
+            const tracks = medias
+                .filter((item) => item?.bvid || item?.bv_id)
+                .map(mapFavMediaToTrack);
+            const total = Number.isInteger(data?.info?.media_count)
+                ? data.info.media_count
+                : safeOffset + tracks.length;
+            return makePage(tracks, safeOffset, total, medias.length);
+        },
+
+        async discover(tab = 'music', offset = 0) {
+            const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+            if (tab === 'popular') {
+                const pageNum = Math.floor(safeOffset / PAGE_SIZE) + 1;
+                const data = await api.getPopularVideos(pageNum, PAGE_SIZE);
+                const list = Array.isArray(data?.list) ? data.list : [];
+                const items = list.filter((item) => item?.bvid).map(mapRankingVideoToTrack);
+                const hasMore = data?.no_more === false && list.length > 0;
+                return {
+                    items,
+                    rawCount: list.length,
+                    total: safeOffset + items.length + (hasMore ? PAGE_SIZE : 0),
+                    more: hasMore,
+                };
+            }
+            const data = await api.getMusicRanking();
+            const list = Array.isArray(data?.list) ? data.list : [];
+            const slice = list.slice(safeOffset, safeOffset + PAGE_SIZE);
+            const items = slice.filter((item) => item?.bvid).map(mapRankingVideoToTrack);
+            return makePage(items, safeOffset, list.length, slice.length);
+        },
+
+        async categories() {
+            return [
+                { id: 'music', name: '音乐榜' },
+                { id: 'popular', name: '综合热门' },
+            ];
         },
 
         async capabilities() {

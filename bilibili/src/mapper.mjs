@@ -381,6 +381,35 @@ export function parseSeasonPlaylistId(id) {
     return { mid: match[1], seasonId: match[2] };
 }
 
+export function mapRankingVideoToTrack(item) {
+    const bvid = String(item?.bvid || '').trim();
+    const title = cleanText(item?.title) || bvid;
+    const author = cleanText(item?.owner?.name) || 'UP 主';
+    const mid =
+        item?.owner?.mid !== undefined && item?.owner?.mid !== null ? String(item.owner.mid) : '';
+    const id = formatTrackId(bvid, item?.cid);
+    return {
+        provider: PROVIDER,
+        kind: 'song',
+        id,
+        key: `${PROVIDER}:song:${id}`,
+        title: title.slice(0, 500),
+        artist: author.slice(0, 500),
+        artists: [{ id: mid, name: author.slice(0, 240) }],
+        creatorID: mid,
+        albumID: bvid,
+        album: title.slice(0, 500),
+        cover: normalizeCoverUrl(item?.pic),
+        description: cleanText(item?.desc).slice(0, 20000),
+        date: formatDateFromUnix(item?.pubdate),
+        duration: parseDurationMs(item?.duration),
+        mvID: bvid.slice(0, 40),
+        playCount:
+            Number.isInteger(item?.stat?.view) && item.stat.view >= 0 ? item.stat.view : undefined,
+        extensions: { bvid, cid: item?.cid, aid: item?.aid },
+    };
+}
+
 export function selectDashAudioStream(playData, requestedQuality = 'hq') {
     const dash = playData?.dash;
     if (!dash) {
@@ -414,6 +443,7 @@ export function selectDashAudioStream(playData, requestedQuality = 'hq') {
     }
 
     const url = selected.baseUrl || selected.base_url;
+    const backupUrls = selected.backupUrl || selected.backup_url || [];
     const meta = AUDIO_ID_META[selected.id] || {
         tier: 'hq',
         qualityId: 'hq',
@@ -422,6 +452,7 @@ export function selectDashAudioStream(playData, requestedQuality = 'hq') {
     };
     return {
         upstreamUrl: url,
+        backupUrls: Array.isArray(backupUrls) ? backupUrls : [],
         tier: meta.tier,
         qualityId: meta.qualityId,
         providerTier: meta.providerTier,

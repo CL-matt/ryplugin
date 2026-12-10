@@ -293,6 +293,21 @@ export function createBilibiliApi({
         return requestJson('https://api.bilibili.com/x/web-interface/nav', { withSession: true });
     }
 
+    async function getMusicRanking() {
+        return requestWbiJson('https://api.bilibili.com/x/web-interface/ranking/v2', {
+            rid: 3,
+            type: 'all',
+        });
+    }
+
+    async function getPopularVideos(page = 1, pageSize = 20) {
+        const query = new URLSearchParams({
+            pn: String(page),
+            ps: String(pageSize),
+        });
+        return requestJson(`https://api.bilibili.com/x/web-interface/popular?${query.toString()}`);
+    }
+
     return {
         searchByType,
         getSearchSuggest,
@@ -307,5 +322,7 @@ export function createBilibiliApi({
         generateQrCode,
         pollQrCode,
         getNavAccount,
+        getMusicRanking,
+        getPopularVideos,
     };
 }

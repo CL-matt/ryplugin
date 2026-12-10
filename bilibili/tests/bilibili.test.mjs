@@ -360,3 +360,123 @@ test('扫码登录、账号信息与收藏夹歌单输出通过 Rhine models.cjs
     assert.equal(seasonDetail[1].length, 1);
     assert.equal(seasonDetail[1][0].title, '合集曲目 1');
 });
+
+test('本地代理将开放式 Range 改写为闭区间以绕过上游 403', async () => {
+    const payload = Buffer.from('abcdefghij');
+    const upstream = http.createServer((req, res) => {
+        const range = req.headers.range || '';
+        const bounded = /^bytes=(\d+)-(\d+)$/.exec(range);
+        if (!bounded) {
+            res.writeHead(403, { 'Content-Type': 'text/html' });
+            res.end('Forbidden open range');
+            return;
+        }
+        const start = Number.parseInt(bounded[1], 10);
+        const end = Number.parseInt(bounded[2], 10);
+        const slice = payload.subarray(start, end + 1);
+        res.writeHead(206, {
+            'Content-Type': 'video/mp4',
+            'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+            'Content-Length': String(slice.length),
+            'Accept-Ranges': 'bytes',
+        });
+        res.end(slice);
+    });
+    await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = upstream.address().port;
+
+    const proxy = createMediaProxy();
+    try {
+        const proxyUrl = await proxy.registerUrl(`http://127.0.0.1:${upstreamPort}/dash.m4s`);
+        const openRes = await fetch(proxyUrl, { headers: { Range: 'bytes=0-' } });
+        assert.equal(openRes.status, 206);
+        assert.equal(openRes.headers.get('content-range'), 'bytes 0-9/10');
+        assert.equal(await openRes.text(), 'abcdefghij');
+
+        const seekRes = await fetch(proxyUrl, { headers: { Range: 'bytes=4-' } });
+        assert.equal(seekRes.status, 206);
+        assert.equal(seekRes.headers.get('content-range'), 'bytes 4-9/10');
+        assert.equal(await seekRes.text(), 'efghij');
+    } finally {
+        await proxy.close();
+        await new Promise((resolve) => upstream.close(resolve));
+    }
+});
+
+test('likedSongs、discover 与 categories 输出通过 Rhine models.cjs 校验', async () => {
+    const mockHost = {
+        manifest,
+        cookies: () => ({ SESSDATA: 'sess', DedeUserID: '12345' }),
+    };
+    const mockApi = {
+        async getCreatedFavFolders() {
+            return { list: [{ id: 1001, mid: 12345, title: '默认收藏夹', attr: 0, media_count: 1 }] };
+        },
+        async getFavoriteResources() {
+            return {
+                info: { media_count: 1 },
+                medias: [
+                    {
+                        bvid: 'BV1xx411c7mD',
+                        title: '默认收藏曲目',
+                        upper: { mid: 12345, name: '测试 UP 主' },
+                        cover: 'https://i0.hdslb.com/c.jpg',
+                        duration: 180,
+                        pubtime: 1700000000,
+                    },
+                ],
+            };
+        },
+        async getMusicRanking() {
+            return {
+                list: [
+                    {
+                        bvid: 'BV1xx411c7mD',
+                        cid: 111,
+                        title: '音乐区热歌',
+                        owner: { mid: 12345, name: '测试 UP 主' },
+                        pic: 'https://i0.hdslb.com/r.jpg',
+                        duration: 210,
+                        pubdate: 1700000000,
+                        stat: { view: 123456 },
+                    },
+                ],
+            };
+        },
+        async getPopularVideos() {
+            return {
+                no_more: false,
+                list: [
+                    {
+                        bvid: 'BV1xx411c7mD',
+                        cid: 222,
+                        title: '综合热门视频',
+                        owner: { mid: 12345, name: '测试 UP 主' },
+                        pic: 'https://i0.hdslb.com/p.jpg',
+                        duration: 195,
+                        pubdate: 1700000000,
+                        stat: { view: 987654 },
+                    },
+                ],
+            };
+        },
+    };
+
+    const runtime = create(mockHost, { api: mockApi });
+    const liked = await runtime.dispatchNative('likedSongs', [0]);
+    rhineModels.assertValid('likedSongs', rhineModels.normalizePluginResult('likedSongs', liked));
+    assert.equal(liked.items[0].title, '默认收藏曲目');
+
+    const musicDiscover = await runtime.dispatchNative('discover', ['music', 0]);
+    rhineModels.assertValid('discover', rhineModels.normalizePluginResult('discover', musicDiscover));
+    assert.equal(musicDiscover.items[0].title, '音乐区热歌');
+
+    const popularDiscover = await runtime.dispatchNative('discover', ['popular', 0]);
+    rhineModels.assertValid('discover', rhineModels.normalizePluginResult('discover', popularDiscover));
+    assert.equal(popularDiscover.items[0].title, '综合热门视频');
+    assert.equal(popularDiscover.more, true);
+
+    const categories = await runtime.dispatchNative('categories', []);
+    rhineModels.assertValid('categories', categories);
+    assert.equal(categories.length, 2);
+});

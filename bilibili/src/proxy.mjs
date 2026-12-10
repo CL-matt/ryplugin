@@ -17,6 +17,18 @@ const FORWARDED_RESPONSE_HEADERS = [
 
 let singletonProxy = null;
 
+function parseContentRangeTotal(headerValue) {
+    if (typeof headerValue !== 'string') {
+        return -1;
+    }
+    const match = /^bytes \d+-\d+\/(\d+)$/i.exec(headerValue.trim());
+    if (!match) {
+        return -1;
+    }
+    const total = Number.parseInt(match[1], 10);
+    return Number.isFinite(total) && total > 0 ? total : -1;
+}
+
 export function createMediaProxy({ fetchImpl = fetch } = {}) {
     const routes = new Map();
     let server = null;
@@ -36,6 +48,63 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
             }
             routes.delete(oldestKey);
         }
+    }
+
+    async function probeTotalSize(entry, baseHeaders, signal) {
+        if (Number.isInteger(entry.totalSize) && entry.totalSize > 0) {
+            return entry.totalSize;
+        }
+        for (const candidateUrl of entry.urls) {
+            try {
+                const probeRes = await fetchImpl(candidateUrl, {
+                    method: 'GET',
+                    headers: { ...baseHeaders, Range: 'bytes=0-0' },
+                    signal,
+                });
+                const total = parseContentRangeTotal(probeRes.headers.get('content-range'));
+                probeRes.body?.cancel?.().catch(() => {});
+                if (probeRes.status === 206 && total > 0) {
+                    entry.totalSize = total;
+                    entry.activeUrl = candidateUrl;
+                    return total;
+                }
+            } catch {
+                // 尝试下一个备用节点。
+            }
+        }
+        return -1;
+    }
+
+    async function fetchWithFallback(entry, method, headers, signal) {
+        const ordered = entry.activeUrl
+            ? [entry.activeUrl, ...entry.urls.filter((u) => u !== entry.activeUrl)]
+            : entry.urls;
+        let lastResponse = null;
+        let lastError = null;
+        for (const candidateUrl of ordered) {
+            try {
+                const response = await fetchImpl(candidateUrl, {
+                    method,
+                    headers,
+                    signal,
+                });
+                if (response.status === 200 || response.status === 206) {
+                    entry.activeUrl = candidateUrl;
+                    return response;
+                }
+                response.body?.cancel?.().catch(() => {});
+                lastResponse = response;
+            } catch (error) {
+                lastError = error;
+                if (error?.name === 'AbortError') {
+                    throw error;
+                }
+            }
+        }
+        if (lastResponse) {
+            return lastResponse;
+        }
+        throw lastError || new Error('Upstream fetch failed');
     }
 
     async function handleRequest(req, res) {
@@ -60,29 +129,53 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
             return;
         }
 
-        const headers = {
+        const baseHeaders = {
             Referer: entry.referer || BILIBILI_REFERER,
-            Origin: 'https://www.bilibili.com',
             'User-Agent': entry.userAgent || DEFAULT_USER_AGENT,
         };
-        if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
-            headers.Range = req.headers.range;
-        }
+        const headers = { ...baseHeaders };
+        const clientRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
         if (typeof req.headers['if-range'] === 'string' && req.headers['if-range'].trim()) {
-            headers['If-Range'] = req.headers['if-range'];
+            headers['If-Range'] = req.headers['if-range'].trim();
         }
 
         const controller = new AbortController();
         const abortUpstream = () => controller.abort();
         req.on('close', abortUpstream);
 
+        let synthesizedFullRange = false;
+        const openEndedMatch = /^bytes=(\d+)-$/i.exec(clientRange);
+        try {
+            if (!clientRange) {
+                // B 站部分 CDN 节点拒绝无 Range 或开放式 Range，先探测总长度再改为闭区间。
+                const total = await probeTotalSize(entry, baseHeaders, controller.signal);
+                if (total > 0) {
+                    headers.Range = `bytes=0-${total - 1}`;
+                    synthesizedFullRange = true;
+                }
+            } else if (openEndedMatch) {
+                const start = Number.parseInt(openEndedMatch[1], 10);
+                const total = await probeTotalSize(entry, baseHeaders, controller.signal);
+                if (total > 0 && start < total) {
+                    headers.Range = `bytes=${start}-${total - 1}`;
+                } else {
+                    headers.Range = clientRange;
+                }
+            } else {
+                headers.Range = clientRange;
+            }
+        } catch (error) {
+            req.off('close', abortUpstream);
+            if (!res.headersSent) {
+                res.writeHead(error?.name === 'AbortError' ? 499 : 502);
+                res.end('Upstream probe failed');
+            }
+            return;
+        }
+
         let upstream;
         try {
-            upstream = await fetchImpl(entry.url, {
-                method,
-                headers,
-                signal: controller.signal,
-            });
+            upstream = await fetchWithFallback(entry, method, headers, controller.signal);
         } catch (error) {
             req.off('close', abortUpstream);
             if (!res.headersSent) {
@@ -103,7 +196,12 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
         if (!responseHeaders['accept-ranges']) {
             responseHeaders['accept-ranges'] = 'bytes';
         }
-        res.writeHead(upstream.status, responseHeaders);
+        let statusCode = upstream.status;
+        if (synthesizedFullRange && statusCode === 206) {
+            statusCode = 200;
+            delete responseHeaders['content-range'];
+        }
+        res.writeHead(statusCode, responseHeaders);
 
         if (method === 'HEAD' || !upstream.body) {
             req.off('close', abortUpstream);
@@ -157,12 +255,20 @@ export function createMediaProxy({ fetchImpl = fetch } = {}) {
         return listeningPromise;
     }
 
-    async function registerUrl(url, { referer = BILIBILI_REFERER, userAgent = DEFAULT_USER_AGENT } = {}) {
+    async function registerUrl(
+        url,
+        { referer = BILIBILI_REFERER, userAgent = DEFAULT_USER_AGENT, backupUrls = [] } = {},
+    ) {
         const listeningPort = await ensureStarted();
         pruneExpired();
+        const urls = [url, ...(Array.isArray(backupUrls) ? backupUrls : [])].filter(
+            (item) => typeof item === 'string' && item.trim(),
+        );
         const token = crypto.randomBytes(16).toString('hex');
         routes.set(token, {
-            url,
+            urls: [...new Set(urls)],
+            activeUrl: '',
+            totalSize: -1,
             referer,
             userAgent,
             expiresAt: Date.now() + ENTRY_TTL_MS,

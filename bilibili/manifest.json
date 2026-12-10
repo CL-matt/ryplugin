@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "bilibili",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "kind": "third-party",
     "publisher": "ryplugin",
     "requiresClient": ">=0.4.0",
@@ -34,8 +34,9 @@
         "order": 30
     },
     "library": {
-        "columns": ["搜索结果", "喜欢的歌曲", "我的收藏夹", "订阅收藏夹"],
-        "lanes": 4
+        "columns": ["搜索结果", "默认收藏夹", "我的收藏夹", "订阅收藏夹"],
+        "lanes": 4,
+        "likedModel": "likedSongs"
     },
     "search": {
         "enabled": true,
@@ -66,6 +67,14 @@
             "expired": "二维码已过期，请刷新重试"
         }
     },
+    "discover": {
+        "enabled": true,
+        "defaultTab": "music",
+        "tabs": [
+            { "id": "music", "label": "音乐榜" },
+            { "id": "popular", "label": "综合热门" }
+        ]
+    },
     "capabilities": {
         "search": true,
         "suggest": true,
@@ -77,10 +86,10 @@
         "account": true,
         "login": true,
         "vip": false,
-        "discover": false,
-        "categories": false,
+        "discover": true,
+        "categories": true,
         "userPlaylists": true,
-        "likedSongs": false,
+        "likedSongs": true,
         "likedAlbums": false,
         "mv": true,
         "officialPlayback": false,
@@ -102,6 +111,9 @@
         "loginCancel": true,
         "logout": true,
         "userPlaylists": true,
+        "likedSongs": true,
+        "discover": true,
+        "categories": true,
         "mv": true,
         "mvVersions": true,
         "capabilities": true
@@ -123,12 +135,14 @@
     },
     "cache": {
         "namespace": "bilibili",
-        "version": "0.2.0-1",
+        "version": "0.2.1-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 1800,
             "songs": 3600,
             "userPlaylists": 300,
+            "likedSongs": 300,
+            "discover": 600,
             "playback": 0,
             "preview": 0,
             "mv": 0
