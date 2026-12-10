@@ -2,14 +2,18 @@ import { create as createBilibili } from '../../bilibili/src/index.mjs';
 import { extractBvid, resolveBilibiliLink } from '../../bilibili/src/mapper.mjs';
 import { createLocalStore, rememberTracks } from './store.mjs';
 import {
+    beginYoutubeDeviceAuth,
+    cancelYoutubeDeviceAuth,
     extractYoutubeVideoId,
     getYoutubeLyrics,
     getYoutubePlaylistDetail,
     getYoutubeTrack,
+    pollYoutubeDeviceAuth,
     resolveYoutubeLink,
     resolveYoutubeMv,
     resolveYoutubePlayback,
     searchYoutube,
+    signOutYoutube,
 } from './youtube.mjs';
 
 const PROVIDER = 'rymusic';
@@ -120,6 +124,10 @@ export function create(host, options = {}) {
     const store = options.store || createLocalStore(dataDir);
     const bili = options.bili || createBilibili(host, options.biliOptions || {});
     const yt = options.yt || {
+        beginYoutubeDeviceAuth,
+        pollYoutubeDeviceAuth,
+        cancelYoutubeDeviceAuth,
+        signOutYoutube,
         searchYoutube,
         getYoutubeTrack,
         getYoutubePlaylistDetail,
@@ -295,7 +303,7 @@ export function create(host, options = {}) {
             try {
                 if (isYoutube) {
                     const videoId = id.startsWith('yt_') ? id.slice(3) : ref?.extensions?.videoId;
-                    return await yt.resolveYoutubePlayback(videoId, qualityId, host);
+                    return await yt.resolveYoutubePlayback(videoId, qualityId, host, store);
                 }
                 return await bili.dispatchNative('playback', [
                     adaptBiliTrackRef(ref),
@@ -317,7 +325,7 @@ export function create(host, options = {}) {
                     const ytTracks = await yt.searchYoutube(query, 'song', host).catch(() => []);
                     const candidate = ytTracks[0];
                     if (candidate?.extensions?.videoId) {
-                        return yt.resolveYoutubePlayback(candidate.extensions.videoId, qualityId, host);
+                        return yt.resolveYoutubePlayback(candidate.extensions.videoId, qualityId, host, store);
                     }
                 }
                 throw primaryError;
@@ -372,22 +380,49 @@ export function create(host, options = {}) {
         },
 
         async account() {
-            return bili.dispatchNative('account', []);
+            const hasYtAuth = Boolean(store.readYtOAuthTokens?.());
+            try {
+                const biliAcc = await bili.dispatchNative('account', []);
+                return {
+                    uid: biliAcc.uid,
+                    nickname: hasYtAuth ? `${biliAcc.nickname} · YT` : biliAcc.nickname,
+                };
+            } catch (error) {
+                if (hasYtAuth) {
+                    return { uid: 'yt-oauth', nickname: 'YouTube 已授权' };
+                }
+                throw error;
+            }
         },
 
         async loginBegin(method) {
+            if (method === 'yt-device') {
+                return yt.beginYoutubeDeviceAuth(host, store);
+            }
             return bili.dispatchNative('loginBegin', [method]);
         },
 
         async loginPoll(token) {
+            if (String(token || '').startsWith('yt_dev_')) {
+                const result = yt.pollYoutubeDeviceAuth(token);
+                if (result.status === 'confirmed' && typeof host?.acceptCookies === 'function') {
+                    host.acceptCookies(JSON.stringify(['YT_OAUTH_AUTH=1; Path=/; Domain=.youtube.com']));
+                }
+                return result;
+            }
             return bili.dispatchNative('loginPoll', [token]);
         },
 
         async loginCancel(token) {
+            if (String(token || '').startsWith('yt_dev_')) {
+                yt.cancelYoutubeDeviceAuth(token);
+                return {};
+            }
             return bili.dispatchNative('loginCancel', [token]);
         },
 
         async logout() {
+            yt.signOutYoutube?.(store);
             return bili.dispatchNative('logout', []);
         },
 

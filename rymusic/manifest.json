@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "rymusic",
-    "version": "0.1.1",
+    "version": "0.2.0",
     "kind": "third-party",
     "publisher": "ryplugin",
     "requiresClient": ">=0.4.0",
@@ -34,7 +34,8 @@
         "variantPreference": "rymusic-browser",
         "auth": {
             "anyOf": [
-                { "cookie": "SESSDATA" }
+                { "cookie": "SESSDATA" },
+                { "cookie": "YT_OAUTH_AUTH" }
             ],
             "expiredCodes": [401]
         }
@@ -73,12 +74,13 @@
     "login": {
         "required": false,
         "methods": [
-            { "id": "qr", "type": "qr", "label": "B 站扫码登录" }
+            { "id": "qr", "type": "qr", "label": "B 站扫码登录" },
+            { "id": "yt-device", "type": "qr", "label": "YouTube 设备授权" }
         ],
         "pollIntervalMs": 2000,
-        "pollTimeoutMs": 180000,
+        "pollTimeoutMs": 300000,
         "failureMessages": {
-            "expired": "二维码已过期，请刷新重试"
+            "expired": "授权已过期，请重新生成"
         }
     },
     "discover": {
@@ -182,7 +184,7 @@
     },
     "cache": {
         "namespace": "rymusic",
-        "version": "0.1.1-1",
+        "version": "0.2.0-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 600,
@@ -206,8 +208,8 @@
         "patterns": ["bilibili.com", "b23.tv", "youtube.com", "youtu.be", "music.youtube.com"]
     },
     "strings": {
-        "loginHint": "可选 B 站扫码登录，解锁 B 站收藏夹、高码率音频与本地喜欢/歌单",
-        "scanHint": "请使用哔哩哔哩 App 扫码并确认登录",
-        "accountNote": "B 站凭据与本地跨平台喜欢/歌单均保存在本机"
+        "loginHint": "支持 B 站扫码登录与 YouTube 设备码授权，两者可单独或同时使用",
+        "scanHint": "请扫码确认登录（YouTube 授权也可在浏览器打开 google.com/device 完成）",
+        "accountNote": "B 站凭据、YouTube 令牌与本地跨平台喜欢/歌单均保存在本机"
     }
 }

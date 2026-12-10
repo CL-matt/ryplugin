@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import puppeteer from 'puppeteer-core';
 import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import { Innertube } from 'youtubei.js';
@@ -11,6 +12,8 @@ let cachedProxyUrl = '';
 let cachedInnertube = null;
 let cachedPoSession = null;
 let inFlightPoToken = null;
+let signedInLoaded = false;
+const pendingDeviceAuths = new Map();
 
 export function extractYoutubeVideoId(text) {
     if (typeof text !== 'string' || !text.trim()) {
@@ -281,7 +284,7 @@ export async function fetchYoutubePoTokenViaBrowser({
     return inFlightPoToken;
 }
 
-export async function getYoutubeClient(host, { withPoToken = false } = {}) {
+export async function getYoutubeClient(host, { withPoToken = false, store = null } = {}) {
     const proxyUrl = await resolveProxyUrl(host);
     const hostEnv = typeof host?.env === 'function' ? host.env() : {};
     const preference = hostEnv?.RHINE_BROWSER_PREFERENCE || '';
@@ -289,24 +292,147 @@ export async function getYoutubeClient(host, { withPoToken = false } = {}) {
         ? await fetchYoutubePoTokenViaBrowser({ proxyUrl, preference })
         : cachedPoSession;
 
-    if (cachedInnertube && cachedProxyUrl === proxyUrl && (!withPoToken || !poSession?.poToken)) {
-        return cachedInnertube;
+    const needsCreate =
+        !cachedInnertube || cachedProxyUrl !== proxyUrl || (withPoToken && Boolean(poSession?.poToken));
+    if (needsCreate) {
+        const customFetch = createProxiedFetch(proxyUrl);
+        const options = {
+            fetch: customFetch,
+            generate_session_locally: true,
+        };
+        if (poSession?.poToken) {
+            options.po_token = poSession.poToken;
+        }
+        if (poSession?.visitorData) {
+            options.visitor_data = poSession.visitorData;
+        }
+        cachedInnertube = await Innertube.create(options);
+        cachedProxyUrl = proxyUrl;
+        signedInLoaded = false;
     }
 
-    const customFetch = createProxiedFetch(proxyUrl);
-    const options = {
-        fetch: customFetch,
-        generate_session_locally: true,
-    };
-    if (poSession?.poToken) {
-        options.po_token = poSession.poToken;
+    if (store && !signedInLoaded) {
+        const savedTokens = store.readYtOAuthTokens?.();
+        if (savedTokens) {
+            signedInLoaded = true;
+            cachedInnertube.session.on('update-credentials', ({ credentials }) => {
+                if (credentials) {
+                    store.writeYtOAuthTokens(credentials);
+                }
+            });
+            try {
+                await cachedInnertube.session.signIn(savedTokens);
+            } catch {
+                // 令牌失效时不阻断公开内容访问。
+            }
+        }
     }
-    if (poSession?.visitorData) {
-        options.visitor_data = poSession.visitorData;
-    }
-    cachedInnertube = await Innertube.create(options);
-    cachedProxyUrl = proxyUrl;
+
     return cachedInnertube;
+}
+
+export async function beginYoutubeDeviceAuth(host, store) {
+    const yt = await getYoutubeClient(host);
+    const token = `yt_dev_${crypto.randomBytes(12).toString('hex')}`;
+    const state = {
+        status: 'waiting',
+        userCode: '',
+        verificationUrl: 'https://www.google.com/device',
+        errorMessage: '',
+        expiresAt: Date.now() + 5 * 60 * 1000,
+    };
+    pendingDeviceAuths.set(token, state);
+
+    const pendingInfo = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            reject(Object.assign(new Error('获取 YouTube 设备授权码超时'), { code: 504 }));
+        }, 15000);
+
+        const onPending = (data) => {
+            clearTimeout(timer);
+            state.userCode = String(data?.user_code || '');
+            state.verificationUrl = String(data?.verification_url || 'https://www.google.com/device');
+            if (Number.isFinite(data?.expires_in) && data.expires_in > 0) {
+                state.expiresAt = Date.now() + data.expires_in * 1000;
+            }
+            resolve(data);
+        };
+        const onAuth = ({ credentials }) => {
+            if (credentials && store) {
+                store.writeYtOAuthTokens(credentials);
+                signedInLoaded = true;
+            }
+            state.status = 'confirmed';
+        };
+        const onUpdate = ({ credentials }) => {
+            if (credentials && store) {
+                store.writeYtOAuthTokens(credentials);
+            }
+        };
+        const onError = (err) => {
+            clearTimeout(timer);
+            state.status = 'expired';
+            state.errorMessage = err?.message || 'YouTube 设备授权失败';
+            reject(Object.assign(new Error(state.errorMessage), { code: 502 }));
+        };
+
+        yt.session.once('auth-pending', onPending);
+        yt.session.once('auth', onAuth);
+        yt.session.on('update-credentials', onUpdate);
+        yt.session.once('auth-error', onError);
+
+        yt.session.signIn().catch((err) => {
+            clearTimeout(timer);
+            state.status = 'expired';
+            state.errorMessage = err?.message || 'YouTube 设备授权初始化失败';
+            reject(Object.assign(new Error(state.errorMessage), { code: 502 }));
+        });
+    });
+
+    const baseUrl = String(pendingInfo?.verification_url || 'https://www.google.com/device');
+    const userCode = String(pendingInfo?.user_code || '');
+    const qrText = userCode
+        ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}user_code=${encodeURIComponent(userCode)}`
+        : baseUrl;
+
+    return {
+        token,
+        qrText,
+        userCode,
+        pollIntervalMs: Math.max(2000, (Number(pendingInfo?.interval) || 3) * 1000),
+    };
+}
+
+export function pollYoutubeDeviceAuth(token) {
+    const state = pendingDeviceAuths.get(String(token || ''));
+    if (!state) {
+        return { code: 800, status: 'expired', message: '授权会话不存在或已取消' };
+    }
+    if (state.status === 'confirmed') {
+        pendingDeviceAuths.delete(token);
+        return { code: 200, status: 'confirmed' };
+    }
+    if (state.status === 'expired' || Date.now() >= state.expiresAt) {
+        pendingDeviceAuths.delete(token);
+        return { code: 800, status: 'expired', message: state.errorMessage || 'YouTube 设备授权已过期' };
+    }
+    return {
+        code: 86101,
+        status: 'waiting',
+        message: state.userCode
+            ? `请扫码或在浏览器确认 YouTube 授权码: ${state.userCode}`
+            : '等待 YouTube 设备授权确认',
+    };
+}
+
+export function cancelYoutubeDeviceAuth(token) {
+    pendingDeviceAuths.delete(String(token || ''));
+}
+
+export function signOutYoutube(store) {
+    store?.clearYtOAuthTokens?.();
+    cachedInnertube = null;
+    signedInLoaded = false;
 }
 
 export async function searchYoutube(query, kind = 'song', host) {
@@ -408,7 +534,7 @@ export async function getYoutubePlaylistDetail(playlistId, host) {
     return [entity, tracks, tracks.map((track) => track.id)];
 }
 
-export async function resolveYoutubePlayback(videoId, qualityId = 'hq', host) {
+export async function resolveYoutubePlayback(videoId, qualityId = 'hq', host, store = null) {
     const platform = host?.context?.platform || process.platform;
     const preferMp4 = platform === 'macos' || platform === 'darwin' || platform === 'ios';
     const qualityPref = qualityId === 'standard' ? 'worst' : 'best';
@@ -416,7 +542,7 @@ export async function resolveYoutubePlayback(videoId, qualityId = 'hq', host) {
 
     let lastError = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-        const yt = await getYoutubeClient(host, { withPoToken: attempt === 1 });
+        const yt = await getYoutubeClient(host, { withPoToken: attempt === 1, store });
         for (const client of clients) {
             try {
                 const info = await yt.getBasicInfo(videoId, { client });
@@ -524,4 +650,6 @@ export function resetYoutubeCache() {
     cachedInnertube = null;
     cachedProxyUrl = '';
     cachedPoSession = null;
+    signedInLoaded = false;
+    pendingDeviceAuths.clear();
 }

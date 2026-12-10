@@ -48,6 +48,36 @@ export function resolveStoreFile(dataDir) {
 
 export function createLocalStore(dataDir) {
     const filePath = resolveStoreFile(dataDir);
+    const ytOAuthPath = path.join(path.dirname(filePath), 'yt-oauth.json');
+
+    function readYtOAuthTokens() {
+        try {
+            const raw = fs.readFileSync(ytOAuthPath, 'utf8');
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' && parsed.refresh_token ? parsed : null;
+        } catch {
+            return null;
+        }
+    }
+
+    function writeYtOAuthTokens(tokens) {
+        if (!tokens || typeof tokens !== 'object') {
+            return;
+        }
+        const dir = path.dirname(ytOAuthPath);
+        fs.mkdirSync(dir, { recursive: true });
+        const tempPath = `${ytOAuthPath}.${process.pid}.${Date.now()}.tmp`;
+        fs.writeFileSync(tempPath, JSON.stringify(tokens, null, 2), 'utf8');
+        fs.renameSync(tempPath, ytOAuthPath);
+    }
+
+    function clearYtOAuthTokens() {
+        try {
+            fs.unlinkSync(ytOAuthPath);
+        } catch {
+            // 文件不存在时忽略。
+        }
+    }
 
     function readState() {
         try {
@@ -244,6 +274,9 @@ export function createLocalStore(dataDir) {
 
     return {
         filePath,
+        readYtOAuthTokens,
+        writeYtOAuthTokens,
+        clearYtOAuthTokens,
         getLikedTracks,
         getLikedIds,
         getLikedState,

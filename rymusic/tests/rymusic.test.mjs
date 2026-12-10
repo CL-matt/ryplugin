@@ -199,3 +199,82 @@ test('rymusic 统一搜索、链接解析、跨平台喜欢、本地混排歌单
         await fs.rm(tempDir, { recursive: true, force: true });
     }
 });
+
+test('rymusic 支持 YouTube TV 设备码授权、令牌持久化与独立/双端账号状态', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-yt-auth-'));
+    let acceptedCookieJson = '';
+    let pollCount = 0;
+    try {
+        const mockHost = {
+            manifest,
+            cookies: () => ({}),
+            env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }),
+            acceptCookies(value) {
+                acceptedCookieJson = value;
+            },
+        };
+        const mockBiliUnauth = {
+            async dispatchNative(operation) {
+                if (operation === 'account') {
+                    throw Object.assign(new Error('未登录'), { code: 401, authExpired: true });
+                }
+                return {};
+            },
+            async dispose() {},
+        };
+        const mockYtAuth = {
+            ...makeMockYt(),
+            async beginYoutubeDeviceAuth(_host, store) {
+                this._store = store;
+                return {
+                    token: 'yt_dev_testtoken',
+                    qrText: 'https://www.google.com/device?user_code=ABCD-EFGH',
+                    userCode: 'ABCD-EFGH',
+                    pollIntervalMs: 3000,
+                };
+            },
+            pollYoutubeDeviceAuth() {
+                pollCount += 1;
+                if (pollCount === 1) {
+                    return { code: 86101, status: 'waiting', message: '等待确认' };
+                }
+                this._store.writeYtOAuthTokens({
+                    access_token: 'ya29.test',
+                    refresh_token: '1//test-refresh',
+                    expiry_date: '2026-12-31T00:00:00.000Z',
+                });
+                return { code: 200, status: 'confirmed' };
+            },
+            cancelYoutubeDeviceAuth() {},
+            signOutYoutube(store) {
+                store.clearYtOAuthTokens();
+            },
+        };
+
+        const runtime = create(mockHost, {
+            dataDir: tempDir,
+            bili: mockBiliUnauth,
+            yt: mockYtAuth,
+        });
+
+        const begin = await runtime.dispatchNative('loginBegin', ['yt-device']);
+        assert.equal(begin.token, 'yt_dev_testtoken');
+        assert.match(begin.qrText, /google\.com\/device\?user_code=ABCD-EFGH/);
+
+        const waitRes = await runtime.dispatchNative('loginPoll', ['yt_dev_testtoken']);
+        assert.equal(waitRes.status, 'waiting');
+
+        const okRes = await runtime.dispatchNative('loginPoll', ['yt_dev_testtoken']);
+        assert.equal(okRes.status, 'confirmed');
+        assert.match(acceptedCookieJson, /YT_OAUTH_AUTH=1/);
+
+        const ytOnlyAccount = await runtime.dispatchNative('account', []);
+        rhineModels.assertValid('account', ytOnlyAccount);
+        assert.deepEqual(ytOnlyAccount, { uid: 'yt-oauth', nickname: 'YouTube 已授权' });
+
+        await runtime.dispatchNative('logout', []);
+        await assert.rejects(() => runtime.dispatchNative('account', []), { code: 401 });
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+});
