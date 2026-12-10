@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "rymusic",
-    "version": "0.5.1",
+    "version": "0.5.2",
     "kind": "third-party",
     "publisher": "ranrylios",
     "requiresClient": ">=0.4.0",
@@ -54,6 +54,7 @@
     },
     "license": "MIT",
     "attribution": "Bundles youtubei.js (MIT), puppeteer-core (Apache-2.0), and undici (MIT).",
+    "sbom": "sbom.cdx.json",
     "entry": {
         "file": "plugin.cjs"
     },
@@ -239,7 +240,7 @@
     },
     "cache": {
         "namespace": "rymusic",
-        "version": "0.5.1-1",
+        "version": "0.5.2-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 600,

@@ -67,16 +67,42 @@ async function buildAndPack(pluginId) {
         sha256: sha256Hex(bundleBytes),
         size: bundleBytes.length,
     };
+
+    const fileEntries = [
+        {
+            path: entryOutput,
+            sha256: entryMeta.sha256,
+            size: entryMeta.size,
+        },
+    ];
+
+    const extraCopies = [
+        { src: path.join(rootDir, 'LICENSE'), dest: 'LICENSE' },
+        { src: path.join(sourceDir, 'THIRD-PARTY-NOTICES.md'), dest: 'THIRD-PARTY-NOTICES.md' },
+        { src: path.join(sourceDir, 'sbom.cdx.json'), dest: 'sbom.cdx.json' },
+    ];
+    for (const item of extraCopies) {
+        let bytes;
+        try {
+            bytes = await fs.readFile(item.src);
+        } catch (error) {
+            if (error?.code === 'ENOENT') {
+                continue;
+            }
+            throw error;
+        }
+        await fs.writeFile(path.join(stageDir, item.dest), bytes);
+        fileEntries.push({
+            path: item.dest,
+            sha256: sha256Hex(bytes),
+            size: bytes.length,
+        });
+    }
+
     const stagedManifest = {
         ...manifest,
         entry: entryMeta,
-        files: [
-            {
-                path: entryOutput,
-                sha256: entryMeta.sha256,
-                size: entryMeta.size,
-            },
-        ],
+        files: fileEntries,
     };
     await fs.writeFile(
         path.join(stageDir, 'manifest.json'),
