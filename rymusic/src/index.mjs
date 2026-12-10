@@ -1,6 +1,15 @@
 import { create as createBilibili } from '../../bilibili/src/index.mjs';
 import { extractBvid, resolveBilibiliLink } from '../../bilibili/src/mapper.mjs';
-import { createLocalStore, rememberTracks } from './store.mjs';
+import {
+    fetchNeteasePlaylist,
+    fetchNeteaseSong,
+    fetchQqPlaylist,
+    fetchQqSong,
+    isExternalId,
+    pickBestMatchedTrack,
+    resolveExternalLink,
+} from './external-links.mjs';
+import { createLocalStore, getCachedTrack, rememberTracks } from './store.mjs';
 import {
     beginYoutubeDeviceAuth,
     cancelYoutubeDeviceAuth,
@@ -136,8 +145,29 @@ export function create(host, options = {}) {
         getYoutubeLyrics,
     };
 
+    const ext = options.external || {
+        fetchNeteasePlaylist,
+        fetchNeteaseSong,
+        fetchQqPlaylist,
+        fetchQqSong,
+    };
+
     async function resolveSingleTrack(id) {
         const rawId = String(id || '').trim();
+        if (rawId.startsWith('ncm_song_')) {
+            const track = getCachedTrack(rawId) || (await ext.fetchNeteaseSong(rawId.slice(9)));
+            if (track) {
+                rememberTracks([track]);
+            }
+            return track;
+        }
+        if (rawId.startsWith('qq_song_')) {
+            const track = getCachedTrack(rawId) || (await ext.fetchQqSong(rawId.slice(8)));
+            if (track) {
+                rememberTracks([track]);
+            }
+            return track;
+        }
         if (rawId.startsWith('yt_')) {
             const track = await yt.getYoutubeTrack(rawId.slice(3), host);
             if (track) {
@@ -154,6 +184,43 @@ export function create(host, options = {}) {
         return null;
     }
 
+    async function resolveExternalPlayback(ref, qualityId) {
+        const track =
+            ref?.title
+                ? ref
+                : await resolveSingleTrack(ref?.id);
+        if (!track?.title) {
+            throw Object.assign(new Error('无法读取导入曲目的标题以匹配音源'), { code: 404 });
+        }
+        const query = `${track.title} ${track.artist || ''}`.trim();
+
+        let lastError = null;
+        try {
+            const biliPage = await bili.dispatchNative('search', [query, 'song', 0]);
+            const matched = pickBestMatchedTrack(biliPage?.items || [], track);
+            if (matched) {
+                return await bili.dispatchNative('playback', [matched, qualityId, false]);
+            }
+        } catch (error) {
+            lastError = error;
+        }
+
+        try {
+            const ytTracks = await yt.searchYoutube(query, 'song', host);
+            const matched = pickBestMatchedTrack(ytTracks, track);
+            if (matched?.extensions?.videoId) {
+                return await yt.resolveYoutubePlayback(matched.extensions.videoId, qualityId, host, store);
+            }
+        } catch (error) {
+            lastError = error;
+        }
+
+        throw Object.assign(
+            new Error(lastError?.message || `未在 B 站或 YouTube 找到匹配音源: ${track.title}`),
+            { code: 404 },
+        );
+    }
+
     function currentOwnerUid() {
         const cookies = typeof host?.cookies === 'function' ? host.cookies() : {};
         return String(cookies?.DedeUserID || 'local');
@@ -166,6 +233,17 @@ export function create(host, options = {}) {
                 return makePage([], 0, 0, 0);
             }
             const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+
+            const extResolved = resolveExternalLink(query);
+            if (extResolved) {
+                if (extResolved.kind === 'playlist') {
+                    const detail = await operations.detail(extResolved);
+                    return makePage([detail[0]], 0, 1, 1);
+                }
+                const track = await resolveSingleTrack(extResolved.id);
+                const items = track ? [track] : [];
+                return makePage(items, 0, items.length, items.length);
+            }
 
             const ytVideoId = extractYoutubeVideoId(query);
             if (ytVideoId) {
@@ -210,6 +288,10 @@ export function create(host, options = {}) {
         },
 
         async resolveLink(text) {
+            const extResolved = resolveExternalLink(text);
+            if (extResolved) {
+                return extResolved;
+            }
             const ytResolved = resolveYoutubeLink(text);
             if (ytResolved) {
                 return ytResolved;
@@ -242,6 +324,23 @@ export function create(host, options = {}) {
         async detail(ref) {
             const kind = ref?.kind || 'song';
             const id = String(ref?.id || '').trim();
+            if (kind === 'playlist' && id.startsWith('ncm_pl_')) {
+                const detail = await ext.fetchNeteasePlaylist(id.slice(7));
+                rememberTracks(detail[1]);
+                return detail;
+            }
+            if (kind === 'playlist' && id.startsWith('qq_pl_')) {
+                const detail = await ext.fetchQqPlaylist(id.slice(6));
+                rememberTracks(detail[1]);
+                return detail;
+            }
+            if (id.startsWith('ncm_song_') || id.startsWith('qq_song_')) {
+                const track = await resolveSingleTrack(id);
+                if (!track) {
+                    throw Object.assign(new Error('未找到外部单曲'), { code: 404 });
+                }
+                return [track, [track], [track.id]];
+            }
             if (kind === 'playlist' && id.startsWith('local_pl_')) {
                 const detail = store.getPlaylistDetail(id, currentOwnerUid());
                 if (!detail) {
@@ -276,13 +375,30 @@ export function create(host, options = {}) {
             const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
             const kind = ref?.kind || 'artist';
             const id = String(ref?.id || '').trim();
+            if (kind === 'playlist' && id.startsWith('ncm_pl_')) {
+                const detail = await ext.fetchNeteasePlaylist(id.slice(7));
+                rememberTracks(detail[1]);
+                return detail;
+            }
+            if (kind === 'playlist' && id.startsWith('qq_pl_')) {
+                const detail = await ext.fetchQqPlaylist(id.slice(6));
+                rememberTracks(detail[1]);
+                return detail;
+            }
+            if (id.startsWith('ncm_song_') || id.startsWith('qq_song_')) {
+                const track = await resolveSingleTrack(id);
+                if (!track) {
+                    throw Object.assign(new Error('未找到外部单曲'), { code: 404 });
+                }
+                return [track, [track], [track.id]];
+            }
             if (kind === 'playlist' && id.startsWith('local_pl_')) {
                 const detail = store.getPlaylistDetail(id, currentOwnerUid());
                 const all = detail ? detail[1] : [];
                 const slice = all.slice(safeOffset, safeOffset + PAGE_SIZE);
                 return makePage(slice, safeOffset, all.length, slice.length);
             }
-            if (id.startsWith('yt_')) {
+            if (id.startsWith('yt_') || isExternalId(id)) {
                 return makePage([], safeOffset, 0, 0);
             }
             const page = await bili.dispatchNative('trackPage', [
@@ -299,6 +415,13 @@ export function create(host, options = {}) {
 
         async playback(ref, qualityId = 'hq', alternative = false) {
             const id = String(ref?.id || '').trim();
+            if (
+                id.startsWith('ncm_song_') ||
+                id.startsWith('qq_song_') ||
+                ref?.extensions?.platform === 'external'
+            ) {
+                return resolveExternalPlayback(ref, qualityId);
+            }
             const isYoutube = id.startsWith('yt_') || ref?.extensions?.platform === 'youtube';
             try {
                 if (isYoutube) {
@@ -371,6 +494,13 @@ export function create(host, options = {}) {
 
         async lyrics(ref) {
             const id = String(ref?.id || '').trim();
+            if (
+                id.startsWith('ncm_song_') ||
+                id.startsWith('qq_song_') ||
+                ref?.extensions?.platform === 'external'
+            ) {
+                return null;
+            }
             if (id.startsWith('yt_') || ref?.extensions?.platform === 'youtube') {
                 const videoId = id.startsWith('yt_') ? id.slice(3) : ref?.extensions?.videoId;
                 return yt.getYoutubeLyrics(videoId, host);

@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "rymusic",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "kind": "third-party",
     "publisher": "ryplugin",
     "requiresClient": ">=0.4.0",
@@ -176,7 +176,13 @@
             "i2.hdslb.com",
             "i.ytimg.com",
             "lh3.googleusercontent.com",
-            "yt3.ggpht.com"
+            "yt3.ggpht.com",
+            "*.music.126.net",
+            "p1.music.126.net",
+            "p2.music.126.net",
+            "p3.music.126.net",
+            "p4.music.126.net",
+            "y.gtimg.cn"
         ],
         "allowHttp": true,
         "schemePolicy": "http-or-https",
@@ -184,7 +190,7 @@
     },
     "cache": {
         "namespace": "rymusic",
-        "version": "0.2.0-1",
+        "version": "0.3.0-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 600,
@@ -205,7 +211,17 @@
     },
     "links": {
         "parse": true,
-        "patterns": ["bilibili.com", "b23.tv", "youtube.com", "youtu.be", "music.youtube.com"]
+        "patterns": [
+            "bilibili.com",
+            "b23.tv",
+            "youtube.com",
+            "youtu.be",
+            "music.youtube.com",
+            "music.163.com",
+            "y.music.163.com",
+            "y.qq.com",
+            "i.y.qq.com"
+        ]
     },
     "strings": {
         "loginHint": "支持 B 站扫码登录与 YouTube 设备码授权，两者可单独或同时使用",

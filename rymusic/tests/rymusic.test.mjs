@@ -278,3 +278,90 @@ test('rymusic 支持 YouTube TV 设备码授权、令牌持久化与独立/双�
         await fs.rm(tempDir, { recursive: true, force: true });
     }
 });
+
+test('rymusic 支持网易云与 QQ 公开歌单/单曲链接导入并自动匹配 B 站/YouTube 音源播放', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-ext-'));
+    try {
+        const mockHost = {
+            manifest,
+            cookies: () => ({ SESSDATA: 'sess', DedeUserID: '12345' }),
+            env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }),
+        };
+        const ncmTrack = {
+            provider: 'rymusic',
+            kind: 'song',
+            id: 'ncm_song_10086',
+            key: 'rymusic:song:ncm_song_10086',
+            title: '晴天',
+            artist: '周杰伦',
+            artists: [{ id: 'ncm_ar_6452', name: '周杰伦' }],
+            album: '叶惠美',
+            cover: 'https://p1.music.126.net/cover.jpg',
+            duration: 269000,
+            extensions: { platform: 'external', source: 'netease', sourceId: '10086' },
+        };
+        const mockExternal = {
+            async fetchNeteasePlaylist(id) {
+                return [
+                    {
+                        provider: 'rymusic',
+                        kind: 'playlist',
+                        id: `ncm_pl_${id}`,
+                        key: `rymusic:playlist:ncm_pl_${id}`,
+                        title: '我的网易云公开歌单',
+                        artist: '网易云用户',
+                        artists: [{ id: '', name: '网易云用户' }],
+                        cover: 'https://p1.music.126.net/cover.jpg',
+                        trackCount: 1,
+                        owned: false,
+                    },
+                    [ncmTrack],
+                    [ncmTrack.id],
+                ];
+            },
+            async fetchNeteaseSong() {
+                return ncmTrack;
+            },
+            async fetchQqPlaylist() {
+                return [];
+            },
+            async fetchQqSong() {
+                return ncmTrack;
+            },
+        };
+
+        const runtime = create(mockHost, {
+            dataDir: tempDir,
+            bili: makeMockBili(),
+            yt: makeMockYt(),
+            external: mockExternal,
+        });
+
+        const ncmLink = await runtime.dispatchNative('resolveLink', [
+            'https://music.163.com/#/playlist?id=123456',
+        ]);
+        rhineModels.assertValid('resolveLink', ncmLink);
+        assert.deepEqual(ncmLink, { provider: 'rymusic', kind: 'playlist', id: 'ncm_pl_123456' });
+
+        const qqLink = await runtime.dispatchNative('resolveLink', [
+            'https://y.qq.com/n/ryqq/playlist/987654',
+        ]);
+        rhineModels.assertValid('resolveLink', qqLink);
+        assert.deepEqual(qqLink, { provider: 'rymusic', kind: 'playlist', id: 'qq_pl_987654' });
+
+        const detail = await runtime.dispatchNative('detail', [ncmLink]);
+        rhineModels.assertValid('detail', rhineModels.normalizePluginResult('detail', detail));
+        assert.equal(detail[1][0].id, 'ncm_song_10086');
+
+        // 点播导入的网易云曲目（mock B 站 playback 抛错，自动回退 YouTube 匹配播放）
+        const playback = await runtime.dispatchNative('playback', [detail[1][0], 'hq', false]);
+        rhineModels.assertValid('playback', playback);
+        assert.match(playback.url, /googlevideo\.com/);
+
+        // 歌词返回 null，交由宿主跨插件歌词补全
+        const lyrics = await runtime.dispatchNative('lyrics', [detail[1][0]]);
+        assert.equal(lyrics, null);
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+});
