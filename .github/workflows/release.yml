@@ -2,21 +2,34 @@ name: Release rymusic Plugin
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - main
+    paths:
+      - 'rymusic/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'LICENSE'
   workflow_dispatch:
+    inputs:
+      sync_market_pr:
+        description: 'Force sync PR to Rhine-Plugin-Market'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-release-and-sync:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout ryplugin
         uses: actions/checkout@v4
         with:
           path: ryplugin
+          fetch-depth: 0
 
       - name: Checkout Rhine-Music-Database SDK
         uses: actions/checkout@v4
@@ -33,6 +46,21 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Read plugin version and check existing tag
+        id: meta
+        working-directory: ryplugin
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./rymusic/manifest.json').version")
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}"; then
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install dependencies
         working-directory: ryplugin
         run: npm ci
@@ -47,11 +75,73 @@ jobs:
           RHINE_ROOT: ${{ github.workspace }}/Rhine-Music-Database
         run: npm run build
 
+      - name: Create and push version tag
+        if: steps.meta.outputs.tag_exists == 'false'
+        working-directory: ryplugin
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "${{ steps.meta.outputs.tag }}"
+          git push origin "${{ steps.meta.outputs.tag }}"
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.meta.outputs.tag_exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
           files: |
             ryplugin/dist/rymusic-*.rhineplugin
             ryplugin/dist/rymusic-*.rhineplugin.sha256
           generate_release_notes: true
+
+      - name: Sync update PR to Rhine-Plugin-Market
+        if: steps.meta.outputs.tag_exists == 'false' || inputs.sync_market_pr == true
+        env:
+          MARKET_PR_TOKEN: ${{ secrets.MARKET_PR_TOKEN }}
+          GH_TOKEN: ${{ secrets.MARKET_PR_TOKEN }}
+          FORK_OWNER: ranrylios
+          UPSTREAM_REPO: Rhine-Music-Database/Rhine-Plugin-Market
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${MARKET_PR_TOKEN:-}" ]; then
+            echo "未配置 MARKET_PR_TOKEN，跳过自动同步市场 PR。"
+            exit 0
+          fi
+          VERSION="${{ steps.meta.outputs.version }}"
+          BRANCH="chore/update-rymusic-v${VERSION}"
+
+          git clone "https://x-access-token:${MARKET_PR_TOKEN}@github.com/${FORK_OWNER}/Rhine-Plugin-Market.git" market
+          cd market
+          git config user.name "ranrylios"
+          git config user.email "ranrylios@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch upstream main
+          git checkout -B "${BRANCH}" upstream/main
+
+          node -e "require('node:fs').rmSync('plugins/rymusic', { recursive: true, force: true })"
+          mkdir -p plugins/rymusic
+          cp -r "${GITHUB_WORKSPACE}/ryplugin/dist/rymusic/." plugins/rymusic/
+          node "${GITHUB_WORKSPACE}/ryplugin/scripts/sync-market-index.mjs" index.json "${GITHUB_WORKSPACE}/ryplugin/dist/rymusic/manifest.json"
+
+          if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
+            echo "市场插件内容无变化，跳过 PR。"
+            exit 0
+          fi
+
+          git add plugins/rymusic index.json
+          git commit -m "chore(plugins): update rymusic to ${VERSION}"
+          git push --force-with-lease origin "${BRANCH}"
+
+          EXISTING_PR=$(gh pr list --repo "${UPSTREAM_REPO}" --head "${FORK_OWNER}:${BRANCH}" --state open --json number --jq '.[0].number // empty')
+          if [ -z "${EXISTING_PR}" ]; then
+            gh pr create \
+              --repo "${UPSTREAM_REPO}" \
+              --base main \
+              --head "${FORK_OWNER}:${BRANCH}" \
+              --title "chore(plugins): update rymusic to ${VERSION}" \
+              --body "自动同步 rymusic v${VERSION}（构建产物已通过 \`npm test\`、\`verifyPackage\` 与 \`checkManifest(strict)\` 校验）。"
+          else
+            echo "已更新现有 PR #${EXISTING_PR}"
+          fi
