@@ -89,6 +89,15 @@ npm run build
 - **macOS YouTube 音频兼容**：macOS 平台（AVPlayer 原生不支持 WebM/Opus）下自动优先筛选 YouTube 的 `mp4/m4a`（AAC）音频流。
 - **无头浏览器探测与风控处理**：B 站请求默认补齐首页 `b_nut`、`buvid3`/`buvid4`、`GenWebTicket`（`bili_ticket`）与空间接口 `dm_img_*` 参数，遇到 HTTP 412 时按需拉起无头浏览器取 Cookie 后立即关闭；YouTube 遇到风控时按需拉起无头浏览器提取 PO Token。默认探测顺序为 Windows 优先 Edge、macOS/Linux 优先 Chrome，可在客户端 **设置** -> **音乐来源** 中切换，或通过环境变量 `RHINE_BROWSER_EXECUTABLE` 指定自定义浏览器路径。
 
+## 致谢与开源依赖
+
+- 宿主客户端：本插件基于 [Rhine-Music-Database](https://github.com/Rhine-Music-Database/Rhine-Music-Database) 插件 SDK v2.1 开发，需配合该桌面客户端使用。
+- 内嵌第三方开源库：
+  - [youtubei.js](https://github.com/LuanRT/YouTube.js)（MIT License）
+  - [puppeteer-core](https://github.com/puppeteer/puppeteer)（Apache-2.0 License）
+  - [undici](https://github.com/nodejs/undici)（MIT License）
+- 开发构建工具：[esbuild](https://github.com/evanw/esbuild)（MIT License）。
+
 ## 独立声明与免责声明
 
 - 本项目为独立社区第三方插件，与 `Rhine-Music-Database` 官方及 B 站、YouTube、网易云音乐、QQ 音乐均无任何隶属或授权关系。
