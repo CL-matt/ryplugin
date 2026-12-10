@@ -100,7 +100,7 @@ jobs:
         env:
           MARKET_PR_TOKEN: ${{ secrets.MARKET_PR_TOKEN }}
           GH_TOKEN: ${{ secrets.MARKET_PR_TOKEN }}
-          FORK_OWNER: ranrylios
+          FORK_OWNER: CL-matt
           UPSTREAM_REPO: Rhine-Music-Database/Rhine-Plugin-Market
         shell: bash
         run: |
