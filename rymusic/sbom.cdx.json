@@ -6,7 +6,7 @@
         "component": {
             "type": "library",
             "name": "rymusic",
-            "version": "0.5.3",
+            "version": "0.5.4",
             "publisher": "ranrylios",
             "licenses": [
                 {

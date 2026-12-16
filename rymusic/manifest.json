@@ -2,7 +2,7 @@
     "schemaVersion": 2,
     "apiVersion": "2.1",
     "id": "rymusic",
-    "version": "0.5.3",
+    "version": "0.5.4",
     "kind": "third-party",
     "publisher": "ranrylios",
     "requiresClient": ">=0.4.0",
@@ -239,7 +239,7 @@
     },
     "cache": {
         "namespace": "rymusic",
-        "version": "0.5.3-1",
+        "version": "0.5.4-1",
         "ttlByOperation": {
             "search": 300,
             "detail": 600,

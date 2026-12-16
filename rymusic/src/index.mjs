@@ -94,6 +94,10 @@ function adaptBiliEntity(entity) {
     };
     if (kind === 'playlist') {
         adapted.owned = false;
+        adapted.special = true;
+        if (adapted.creatorID) {
+            adapted.creatorID = prefixBiliId('artist', adapted.creatorID);
+        }
         delete adapted.dirId;
     }
     return adapted;

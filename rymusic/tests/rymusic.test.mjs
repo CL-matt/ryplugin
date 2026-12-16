@@ -198,7 +198,9 @@ test('rymusic 统一搜索、链接解析、跨平台喜欢、本地混排歌单
         assert.equal(playlists.items[0].owned, true);
         assert.equal(playlists.items[0].dirId, '1');
         assert.equal(playlists.items[1].id, 'bili_fav_555');
+        assert.equal(playlists.items[1].creatorID, 'bili_up_12345');
         assert.equal(playlists.items[1].owned, false);
+        assert.equal(playlists.items[1].special, true);
         assert.equal(playlists.items[1].dirId, undefined);
 
         // 测试跨平台替代音源：B 站失败且 alternative=true 时自动切到 YouTube
