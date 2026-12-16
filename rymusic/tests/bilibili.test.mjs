@@ -5,7 +5,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createBilibiliApi } from '../src/bilibili/api.mjs';
-import { findBrowserExecutable } from '../src/bilibili/browser.mjs';
 import { create } from '../src/bilibili/index.mjs';
 import { createMediaProxy } from '../src/bilibili/proxy.mjs';
 import { getMixinKey, resetWbiCache, signWbiParams } from '../src/bilibili/wbi.mjs';
@@ -233,10 +232,11 @@ test('插件全部核心操作输出通过 Rhine models.cjs 校验', async () =>
     }
 });
 
-test('接口遇到 HTTP 412 时触发无头浏览器刷新 Cookie 并自动重试', async () => {
+test('接口遇到 HTTP 412 时通过纯 HTTP API 刷新匿名会话并自动重试', async () => {
     resetWbiCache();
     let apiAttempts = 0;
-    let browserCalls = 0;
+    let spiCalls = 0;
+    let ticketCalls = 0;
     let secondAttemptCookie = '';
 
     const mockFetch = async (url, init = {}) => {
@@ -247,10 +247,15 @@ test('接口遇到 HTTP 412 时触发无头浏览器刷新 Cookie 并自动重�
             });
         }
         if (url.includes('/x/frontend/finger/spi')) {
-            return Response.json({ code: 0, data: { b_3: 'init-b3', b_4: 'init-b4' } });
+            spiCalls += 1;
+            return Response.json({
+                code: 0,
+                data: { b_3: `http-b3-${spiCalls}`, b_4: `http-b4-${spiCalls}` },
+            });
         }
         if (url.includes('/GenWebTicket')) {
-            return Response.json({ code: 0, data: { ticket: 'init-ticket' } });
+            ticketCalls += 1;
+            return Response.json({ code: 0, data: { ticket: `http-ticket-${ticketCalls}` } });
         }
         if (url.includes('/x/web-interface/view')) {
             apiAttempts += 1;
@@ -265,18 +270,15 @@ test('接口遇到 HTTP 412 时触发无头浏览器刷新 Cookie 并自动重�
 
     const api = createBilibiliApi({
         fetchImpl: mockFetch,
-        browserFetcher: async () => {
-            browserCalls += 1;
-            return { buvid3: 'browser-b3', bili_ticket: 'browser-ticket' };
-        },
     });
 
     const data = await api.getVideoView('BV1xx411c7mD');
     assert.equal(data.title, '重试成功');
-    assert.equal(browserCalls, 1);
+    assert.equal(spiCalls, 2);
+    assert.equal(ticketCalls, 2);
     assert.equal(apiAttempts, 2);
-    assert.match(secondAttemptCookie, /buvid3=browser-b3/);
-    assert.match(secondAttemptCookie, /bili_ticket=browser-ticket/);
+    assert.match(secondAttemptCookie, /buvid3=http-b3-2/);
+    assert.match(secondAttemptCookie, /bili_ticket=http-ticket-2/);
     resetWbiCache();
 });
 
@@ -353,8 +355,10 @@ test('扫码登录、账号信息与收藏夹歌单输出通过 Rhine models.cjs
     assert.equal(playlists.items.length, 3);
     assert.equal(playlists.items[0].creatorID, '12345');
     assert.equal(playlists.items[0].isDefault, true);
+    assert.equal(playlists.items[0].owned, false);
     assert.equal(playlists.items[2].id, 'season_99999_2001');
     assert.equal(playlists.items[2].creatorID, '99999');
+    assert.equal(playlists.items[2].owned, false);
 
     const seasonDetail = await runtime.dispatchNative('detail', [{ kind: 'playlist', id: 'season_99999_2001' }]);
     rhineModels.assertValid('detail', rhineModels.normalizePluginResult('detail', seasonDetail));
@@ -482,29 +486,12 @@ test('likedSongs、discover 与 categories 输出通过 Rhine models.cjs 校验'
     assert.equal(categories.length, 2);
 });
 
-test('无头浏览器探测按 preference 切换默认浏览器并支持自定义路径', () => {
-    const installed = new Set([
-        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-        'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
-        'D:\\Custom\\browser.exe',
-    ]);
-    const exists = (p) => installed.has(p);
-
-    assert.equal(
-        findBrowserExecutable({}, 'win32', 'auto', exists),
-        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    );
-    assert.equal(
-        findBrowserExecutable({}, 'win32', 'chrome', exists),
-        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    );
-    assert.equal(
-        findBrowserExecutable({}, 'win32', 'brave', exists),
-        'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
-    );
-    assert.equal(
-        findBrowserExecutable({ RHINE_BROWSER_EXECUTABLE: 'D:\\Custom\\browser.exe' }, 'win32', 'chrome', exists),
-        'D:\\Custom\\browser.exe',
-    );
+test('未知 operation 返回 SDK 规范的 400 结构化错误', async () => {
+    const runtime = create({ manifest }, { api: {} });
+    await assert.rejects(() => runtime.dispatchNative('nonExistentOp', []), (error) => {
+        assert.equal(error.code, 400);
+        assert.equal(error.errorKey, 'provider.unsupported');
+        rhineModels.checks.error(error, 'error');
+        return true;
+    });
 });

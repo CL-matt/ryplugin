@@ -6,7 +6,7 @@
         "component": {
             "type": "library",
             "name": "rymusic",
-            "version": "0.5.2",
+            "version": "0.5.3",
             "publisher": "ranrylios",
             "licenses": [
                 {
@@ -27,19 +27,6 @@
                 {
                     "license": {
                         "id": "MIT"
-                    }
-                }
-            ]
-        },
-        {
-            "type": "library",
-            "name": "puppeteer-core",
-            "version": "26.1.0",
-            "purl": "pkg:npm/puppeteer-core@26.1.0",
-            "licenses": [
-                {
-                    "license": {
-                        "id": "Apache-2.0"
                     }
                 }
             ]

@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { fetchBilibiliCookiesViaBrowser } from './browser.mjs';
 
 export const DEFAULT_USER_AGENT =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -227,21 +226,16 @@ export async function ensureAnonymousSession(
     return errors;
 }
 
-export async function refreshSessionViaBrowser(
+export async function refreshAnonymousSession(
+    fetchImpl = fetch,
     userAgent = DEFAULT_USER_AGENT,
-    browserFetcher = fetchBilibiliCookiesViaBrowser,
-    preference = '',
+    { csrf = '' } = {},
 ) {
-    const cookies = await browserFetcher({
-        url: BILIBILI_REFERER,
-        userAgent,
-        preference,
-    });
-    if (cookies && Object.keys(cookies).length > 0) {
-        mergeSessionCookies(cookies);
-        return true;
-    }
-    return false;
+    cachedWbiKeys = null;
+    cachedSessionCookies = new Map();
+    sessionCookiesExpiresAt = 0;
+    await ensureAnonymousSession(fetchImpl, userAgent, { forceRefresh: true, csrf });
+    return cachedSessionCookies.size > 0;
 }
 
 export async function getWbiKeys(
@@ -264,7 +258,7 @@ export async function getWbiKeys(
     const response = await fetchImpl('https://api.bilibili.com/x/web-interface/nav', { headers });
     if (!response.ok) {
         throw Object.assign(new Error(`获取 WBI 密钥失败: HTTP ${response.status}`), {
-            code: response.status,
+            code: response.status >= 400 && response.status <= 599 ? response.status : 502,
             upstreamHttpStatus: response.status,
         });
     }

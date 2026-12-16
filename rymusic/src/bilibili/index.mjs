@@ -37,8 +37,6 @@ function makePage(items, offset, total, rawCount = items.length) {
 
 export function create(host, options = {}) {
     const manifest = host?.manifest || {};
-    const hostEnv = typeof host?.env === 'function' ? host.env() : {};
-    const browserPreference = options.browserPreference || hostEnv?.RHINE_BROWSER_PREFERENCE || '';
     const userAgent = manifest?.media?.userAgent || DEFAULT_USER_AGENT;
     const getHostCookies = () => (typeof host?.cookies === 'function' ? host.cookies() : {});
     const api =
@@ -47,8 +45,6 @@ export function create(host, options = {}) {
             fetchImpl: options.fetchImpl,
             userAgent,
             getHostCookies,
-            browserFetcher: options.browserFetcher,
-            browserPreference,
         });
     const proxy = options.proxy || getSharedMediaProxy();
 
@@ -139,6 +135,9 @@ export function create(host, options = {}) {
             const kind = ref?.kind || 'song';
             const id = String(ref?.id || '').trim();
             if (kind === 'artist') {
+                if (!id) {
+                    throw Object.assign(new Error('缺少 UP 主标识'), { code: 400 });
+                }
                 const data = await api.getUserVideos(id, 1, 30);
                 const list = Array.isArray(data?.list?.vlist) ? data.list.vlist : [];
                 const tracks = list.filter((item) => item?.bvid).map(mapSpaceVideoToTrack);
@@ -217,6 +216,9 @@ export function create(host, options = {}) {
             }
             const viewData = await api.getVideoView(targetBvid);
             const tracks = mapViewToTracks(viewData);
+            if (tracks.length === 0) {
+                throw Object.assign(new Error('未找到该 B 站视频'), { code: 404 });
+            }
             const entity =
                 kind === 'album'
                     ? {
@@ -406,13 +408,13 @@ export function create(host, options = {}) {
         async loginPoll(token) {
             const result = await api.pollQrCode(String(token || ''));
             if (result.code === 86101) {
-                return { code: 86101, status: 'waiting' };
+                return { code: 801, status: 'waiting' };
             }
             if (result.code === 86090) {
-                return { code: 86090, status: 'scanned' };
+                return { code: 802, status: 'scanned' };
             }
             if (result.code === 86038) {
-                return { code: 86038, status: 'expired', message: '二维码已过期' };
+                return { code: 800, status: 'expired', message: '二维码已过期' };
             }
             if (result.code === 0) {
                 if (result.setCookies.length > 0 && typeof host?.acceptCookies === 'function') {
@@ -421,7 +423,7 @@ export function create(host, options = {}) {
                 return { code: 200, status: 'confirmed' };
             }
             return {
-                code: result.code || 500,
+                code: 800,
                 status: 'expired',
                 message: result.message || '扫码登录失败',
             };
@@ -529,9 +531,19 @@ export function create(host, options = {}) {
 
     return {
         async dispatchNative(operation, args = []) {
+            const declared = manifest?.operations;
+            if (declared && !declared[operation]) {
+                throw Object.assign(new Error(`不支持的操作: ${operation}`), {
+                    code: 400,
+                    errorKey: 'provider.unsupported',
+                });
+            }
             const handler = operations[operation];
             if (!handler) {
-                throw Object.assign(new Error(`不支持的操作: ${operation}`), { code: 501 });
+                throw Object.assign(new Error(`不支持的操作: ${operation}`), {
+                    code: 400,
+                    errorKey: 'provider.unsupported',
+                });
             }
             return handler(...args);
         },

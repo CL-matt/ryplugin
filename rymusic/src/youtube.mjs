@@ -1,19 +1,75 @@
 import crypto from 'node:crypto';
-import puppeteer from 'puppeteer-core';
 import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import { Innertube } from 'youtubei.js';
-import { findBrowserExecutable } from './bilibili/browser.mjs';
 
 const PROVIDER = 'rymusic';
 const YT_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
-const PO_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
 
 let cachedProxyUrl = '';
 let cachedInnertube = null;
-let cachedPoSession = null;
-let inFlightPoToken = null;
-let signedInLoaded = false;
+let signedInRefreshToken = '';
+let activeHost = null;
 const pendingDeviceAuths = new Map();
+
+export function sanitizeYtOAuthCredentials(credentials) {
+    if (!credentials || typeof credentials !== 'object') {
+        return null;
+    }
+    const refreshToken = typeof credentials.refresh_token === 'string' ? credentials.refresh_token.trim() : '';
+    if (!refreshToken) {
+        return null;
+    }
+    const result = { refresh_token: refreshToken };
+    if (typeof credentials.access_token === 'string' && credentials.access_token.trim()) {
+        result.access_token = credentials.access_token.trim();
+    }
+    if (typeof credentials.expiry_date === 'string' && credentials.expiry_date.trim()) {
+        result.expiry_date = credentials.expiry_date.trim();
+    } else if (typeof credentials.expiry_date === 'number' && Number.isFinite(credentials.expiry_date)) {
+        result.expiry_date = new Date(credentials.expiry_date).toISOString();
+    }
+    return result;
+}
+
+export function readYtOAuthFromHost(host) {
+    const cookies = typeof host?.cookies === 'function' ? host.cookies() : null;
+    return sanitizeYtOAuthCredentials(cookies?.__ytOAuth);
+}
+
+export function writeYtOAuthToHost(host, credentials) {
+    if (typeof host?.secretState !== 'function') {
+        return false;
+    }
+    const secretState = host.secretState();
+    if (!secretState || typeof secretState !== 'object') {
+        return false;
+    }
+    const sanitized = sanitizeYtOAuthCredentials(credentials);
+    if (!sanitized) {
+        return false;
+    }
+    secretState.ytOAuth = sanitized;
+    return true;
+}
+
+export function clearYtOAuthInHost(host) {
+    if (typeof host?.secretState !== 'function') {
+        return;
+    }
+    const secretState = host.secretState();
+    if (secretState && typeof secretState === 'object') {
+        secretState.ytOAuth = {};
+    }
+}
+
+export function deriveYoutubeAccountUid(credentials) {
+    const sanitized = sanitizeYtOAuthCredentials(credentials);
+    if (!sanitized) {
+        return '';
+    }
+    const digest = crypto.createHash('sha256').update(sanitized.refresh_token).digest('hex').slice(0, 12);
+    return `yt_${digest}`;
+}
 
 export function extractYoutubeVideoId(text) {
     if (typeof text !== 'string' || !text.trim()) {
@@ -196,159 +252,54 @@ function createProxiedFetch(proxyUrl) {
     return (input, init = {}) => undiciFetch(input, { ...init, dispatcher });
 }
 
-export async function fetchYoutubePoTokenViaBrowser({
-    proxyUrl = '',
-    timeoutMs = 15000,
-    env = process.env,
-    preference = '',
-} = {}) {
-    if (cachedPoSession && cachedPoSession.expiresAt > Date.now()) {
-        return cachedPoSession;
-    }
-    if (inFlightPoToken) {
-        return inFlightPoToken;
-    }
-    const executablePath = findBrowserExecutable(env, process.platform, preference);
-    if (!executablePath) {
-        return null;
-    }
-
-    inFlightPoToken = (async () => {
-        let browser = null;
-        try {
-            const args = [
-                '--no-sandbox',
-                '--disable-setuid-sandbox',
-                '--disable-gpu',
-                '--disable-dev-shm-usage',
-                '--disable-blink-features=AutomationControlled',
-            ];
-            if (proxyUrl) {
-                args.push(`--proxy-server=${proxyUrl}`);
-            }
-            browser = await puppeteer.launch({
-                executablePath,
-                headless: true,
-                args,
-                timeout: timeoutMs,
-            });
-            const page = await browser.newPage();
-            let poToken = '';
-            let visitorData = '';
-
-            await page.setRequestInterception(true);
-            page.on('request', (req) => {
-                try {
-                    if (req.url().includes('/youtubei/v1/player') && req.postData()) {
-                        const body = JSON.parse(req.postData());
-                        if (body?.serviceIntegrityDimensions?.poToken) {
-                            poToken = String(body.serviceIntegrityDimensions.poToken);
-                        }
-                        if (body?.context?.client?.visitorData) {
-                            visitorData = String(body.context.client.visitorData);
-                        }
-                    }
-                } catch (parseError) {
-                    if (!(parseError instanceof SyntaxError)) {
-                        throw parseError;
-                    }
-                }
-                req.continue().catch((continueError) => continueError);
-            });
-
-            await page.goto('https://www.youtube.com/embed/jNQXAC9IVRw?autoplay=0', {
-                waitUntil: 'domcontentloaded',
-                timeout: timeoutMs,
-            });
-            await new Promise((resolve) => setTimeout(resolve, 1500));
-
-            if (!visitorData) {
-                visitorData = await page
-                    .evaluate(() => window.ytcfg?.get?.('VISITOR_DATA') || '')
-                    .catch(() => '');
-            }
-            if (poToken || visitorData) {
-                cachedPoSession = {
-                    poToken,
-                    visitorData,
-                    expiresAt: Date.now() + PO_TOKEN_TTL_MS,
-                };
-                return cachedPoSession;
-            }
-            return null;
-        } catch (error) {
-            if (error?.name === 'AbortError') {
-                throw error;
-            }
-            return null;
-        } finally {
-            if (browser) {
-                await browser.close().catch((closeError) => closeError);
-            }
-            inFlightPoToken = null;
-        }
-    })();
-
-    return inFlightPoToken;
-}
-
-export async function getYoutubeClient(host, { withPoToken = false, store = null } = {}) {
+export async function getYoutubeClient(host) {
+    activeHost = host || null;
     const proxyUrl = await resolveProxyUrl(host);
-    const hostEnv = typeof host?.env === 'function' ? host.env() : {};
-    const preference = hostEnv?.RHINE_BROWSER_PREFERENCE || '';
-    const poSession = withPoToken
-        ? await fetchYoutubePoTokenViaBrowser({ proxyUrl, preference })
-        : cachedPoSession;
+    const savedTokens = readYtOAuthFromHost(host);
+    const targetRefreshToken = savedTokens?.refresh_token || '';
 
     const needsCreate =
-        !cachedInnertube || cachedProxyUrl !== proxyUrl || (withPoToken && Boolean(poSession?.poToken));
+        !cachedInnertube ||
+        cachedProxyUrl !== proxyUrl ||
+        signedInRefreshToken !== targetRefreshToken;
     if (needsCreate) {
         const customFetch = createProxiedFetch(proxyUrl);
-        const options = {
+        cachedInnertube = await Innertube.create({
             fetch: customFetch,
             generate_session_locally: true,
-        };
-        if (poSession?.poToken) {
-            options.po_token = poSession.poToken;
-        }
-        if (poSession?.visitorData) {
-            options.visitor_data = poSession.visitorData;
-        }
-        cachedInnertube = await Innertube.create(options);
+        });
         cachedProxyUrl = proxyUrl;
-        signedInLoaded = false;
+        signedInRefreshToken = '';
     }
 
-    if (store && !signedInLoaded) {
-        const savedTokens = store.readYtOAuthTokens?.();
-        if (savedTokens) {
-            signedInLoaded = true;
-            cachedInnertube.session.on('update-credentials', ({ credentials }) => {
-                if (credentials) {
-                    store.writeYtOAuthTokens(credentials);
-                }
-            });
-            try {
-                await cachedInnertube.session.signIn(savedTokens);
-            } catch (authError) {
-                if (authError?.name === 'TypeError') {
-                    throw authError;
-                }
-                signedInLoaded = false;
+    if (savedTokens && signedInRefreshToken !== targetRefreshToken) {
+        cachedInnertube.session.on('update-credentials', ({ credentials }) => {
+            if (credentials && activeHost) {
+                writeYtOAuthToHost(activeHost, credentials);
             }
+        });
+        try {
+            await cachedInnertube.session.signIn(savedTokens);
+            signedInRefreshToken = targetRefreshToken;
+        } catch (authError) {
+            if (authError?.name === 'TypeError') {
+                throw authError;
+            }
+            signedInRefreshToken = '';
         }
     }
 
     return cachedInnertube;
 }
 
-export async function beginYoutubeDeviceAuth(host, store) {
+export async function beginYoutubeDeviceAuth(host) {
     const yt = await getYoutubeClient(host);
     const token = `yt_dev_${crypto.randomBytes(12).toString('hex')}`;
     const state = {
         status: 'waiting',
         userCode: '',
         verificationUrl: 'https://www.google.com/device',
+        credentials: null,
         errorMessage: '',
         expiresAt: Date.now() + 5 * 60 * 1000,
     };
@@ -369,15 +320,20 @@ export async function beginYoutubeDeviceAuth(host, store) {
             resolve(data);
         };
         const onAuth = ({ credentials }) => {
-            if (credentials && store) {
-                store.writeYtOAuthTokens(credentials);
-                signedInLoaded = true;
+            const sanitized = sanitizeYtOAuthCredentials(credentials);
+            if (sanitized) {
+                state.credentials = sanitized;
+                signedInRefreshToken = sanitized.refresh_token;
             }
             state.status = 'confirmed';
         };
         const onUpdate = ({ credentials }) => {
-            if (credentials && store) {
-                store.writeYtOAuthTokens(credentials);
+            const sanitized = sanitizeYtOAuthCredentials(credentials);
+            if (sanitized) {
+                state.credentials = sanitized;
+                if (activeHost) {
+                    writeYtOAuthToHost(activeHost, sanitized);
+                }
             }
         };
         const onError = (err) => {
@@ -409,18 +365,20 @@ export async function beginYoutubeDeviceAuth(host, store) {
     return {
         token,
         qrText,
-        userCode,
         pollIntervalMs: Math.max(2000, (Number(pendingInfo?.interval) || 3) * 1000),
     };
 }
 
-export function pollYoutubeDeviceAuth(token) {
+export function pollYoutubeDeviceAuth(token, host) {
     const state = pendingDeviceAuths.get(String(token || ''));
     if (!state) {
         return { code: 800, status: 'expired', message: '授权会话不存在或已取消' };
     }
     if (state.status === 'confirmed') {
         pendingDeviceAuths.delete(token);
+        if (state.credentials) {
+            writeYtOAuthToHost(host, state.credentials);
+        }
         return { code: 200, status: 'confirmed' };
     }
     if (state.status === 'expired' || Date.now() >= state.expiresAt) {
@@ -428,7 +386,7 @@ export function pollYoutubeDeviceAuth(token) {
         return { code: 800, status: 'expired', message: state.errorMessage || 'YouTube 设备授权已过期' };
     }
     return {
-        code: 86101,
+        code: 801,
         status: 'waiting',
         message: state.userCode
             ? `请扫码或在浏览器确认 YouTube 授权码: ${state.userCode}`
@@ -440,10 +398,11 @@ export function cancelYoutubeDeviceAuth(token) {
     pendingDeviceAuths.delete(String(token || ''));
 }
 
-export function signOutYoutube(store) {
-    store?.clearYtOAuthTokens?.();
+export function signOutYoutube(host) {
+    clearYtOAuthInHost(host);
     cachedInnertube = null;
-    signedInLoaded = false;
+    signedInRefreshToken = '';
+    activeHost = null;
 }
 
 export async function searchYoutube(query, kind = 'song', host) {
@@ -547,43 +506,43 @@ export async function getYoutubePlaylistDetail(playlistId, host) {
     return [entity, tracks, tracks.map((track) => track.id)];
 }
 
-export async function resolveYoutubePlayback(videoId, qualityId = 'hq', host, store = null) {
+export async function resolveYoutubePlayback(videoId, qualityId = 'hq', host) {
     const platform = host?.context?.platform || process.platform;
     const preferMp4 = platform === 'macos' || platform === 'darwin' || platform === 'ios';
     const qualityPref = qualityId === 'standard' ? 'worst' : 'best';
     const clients = preferMp4 ? ['IOS', 'TV', 'ANDROID', 'WEB'] : ['TV', 'IOS', 'ANDROID', 'WEB'];
 
     let lastError = null;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-        const yt = await getYoutubeClient(host, { withPoToken: attempt === 1, store });
-        for (const client of clients) {
+    const yt = await getYoutubeClient(host);
+    for (const client of clients) {
+        try {
+            const info = await yt.getBasicInfo(videoId, { client });
+            const formatOptions = preferMp4
+                ? { type: 'audio', quality: qualityPref, format: 'mp4' }
+                : { type: 'audio', quality: qualityPref, format: 'any' };
+            let format;
             try {
-                const info = await yt.getBasicInfo(videoId, { client });
-                const formatOptions = preferMp4
-                    ? { type: 'audio', quality: qualityPref, format: 'mp4' }
-                    : { type: 'audio', quality: qualityPref, format: 'any' };
-                let format;
-                try {
-                    format = info.chooseFormat(formatOptions);
-                } catch (formatError) {
-                    lastError = formatError;
-                    format = info.chooseFormat({ type: 'audio', quality: qualityPref, format: 'any' });
-                }
-                const url = format?.decipher ? await format.decipher(yt.session.player) : format?.url;
-                if (typeof url === 'string' && url.startsWith('http')) {
-                    const isMp4 = /mp4|m4a|aac/i.test(format?.mime_type || '');
-                    return {
-                        url,
-                        tier: qualityId === 'standard' ? 'standard' : 'hq',
-                        qualityId: qualityId === 'standard' ? 'standard' : 'hq',
-                        providerTier: isMp4 ? 'aac' : 'opus',
-                        format: isMp4 ? 'm4a' : 'webm',
-                        ...(Number.isFinite(format?.bitrate) ? { bitrate: format.bitrate } : {}),
-                    };
-                }
-            } catch (error) {
-                lastError = error;
+                format = info.chooseFormat(formatOptions);
+            } catch (formatError) {
+                lastError = formatError;
+                format = info.chooseFormat({ type: 'audio', quality: qualityPref, format: 'any' });
             }
+            const url = format?.decipher ? await format.decipher(yt.session.player) : format?.url;
+            if (typeof url === 'string' && url.startsWith('http')) {
+                const isMp4 = /mp4|m4a|aac/i.test(format?.mime_type || '');
+                return {
+                    url,
+                    tier: qualityId === 'standard' ? 'standard' : 'hq',
+                    qualityId: qualityId === 'standard' ? 'standard' : 'hq',
+                    providerTier: isMp4 ? 'aac' : 'opus',
+                    format: isMp4 ? 'm4a' : 'webm',
+                    ...(Number.isFinite(format?.bitrate) && format.bitrate >= 0
+                        ? { bitrate: format.bitrate }
+                        : {}),
+                };
+            }
+        } catch (error) {
+            lastError = error;
         }
     }
 
@@ -683,7 +642,7 @@ export async function getYoutubeLyrics(videoId, host) {
 export function resetYoutubeCache() {
     cachedInnertube = null;
     cachedProxyUrl = '';
-    cachedPoSession = null;
-    signedInLoaded = false;
+    signedInRefreshToken = '';
+    activeHost = null;
     pendingDeviceAuths.clear();
 }

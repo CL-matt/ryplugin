@@ -5,7 +5,7 @@ import {
     ensureAnonymousSession,
     extractResponseSetCookies,
     getWbiKeys,
-    refreshSessionViaBrowser,
+    refreshAnonymousSession,
     signWbiParams,
 } from './wbi.mjs';
 
@@ -50,8 +50,6 @@ export function createBilibiliApi({
     fetchImpl = fetch,
     userAgent = DEFAULT_USER_AGENT,
     getHostCookies = () => ({}),
-    browserFetcher,
-    browserPreference = '',
 } = {}) {
     async function requestJson(url, { withSession = true, _retried412 = false } = {}) {
         const hostCookies = getHostCookies() || {};
@@ -75,11 +73,9 @@ export function createBilibiliApi({
 
         const response = await fetchImpl(url, { headers });
         if (response.status === 412 && withSession && !_retried412) {
-            const refreshed = await refreshSessionViaBrowser(
-                userAgent,
-                browserFetcher,
-                browserPreference,
-            );
+            const refreshed = await refreshAnonymousSession(fetchImpl, userAgent, {
+                csrf: typeof hostCookies.bili_jct === 'string' ? hostCookies.bili_jct : '',
+            });
             if (refreshed) {
                 return requestJson(url, { withSession, _retried412: true });
             }
@@ -95,11 +91,9 @@ export function createBilibiliApi({
         if (typeof payload?.code === 'number' && payload.code !== 0) {
             const upstreamCode = payload.code;
             if (upstreamCode === -412 && withSession && !_retried412) {
-                const refreshed = await refreshSessionViaBrowser(
-                    userAgent,
-                    browserFetcher,
-                    browserPreference,
-                );
+                const refreshed = await refreshAnonymousSession(fetchImpl, userAgent, {
+                    csrf: typeof hostCookies.bili_jct === 'string' ? hostCookies.bili_jct : '',
+                });
                 if (refreshed) {
                     return requestJson(url, { withSession, _retried412: true });
                 }
@@ -284,7 +278,7 @@ export function createBilibiliApi({
         );
         if (!response.ok) {
             throw createApiError(`轮询扫码状态失败: HTTP ${response.status}`, {
-                code: response.status,
+                code: response.status >= 400 && response.status <= 599 ? response.status : 502,
                 upstreamHttpStatus: response.status,
                 retryable: response.status >= 500,
             });

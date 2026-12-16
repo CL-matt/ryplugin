@@ -12,6 +12,12 @@ const testDir = path.dirname(fileURLToPath(import.meta.url));
 const rhineModels = require(
     path.resolve(testDir, '../../../Rhine-Music-Database/MusicBridge/plugins/sdk/models.cjs'),
 );
+const manifestValidation = require(
+    path.resolve(testDir, '../../../Rhine-Music-Database/MusicBridge/plugins/sdk/manifest-validation.cjs'),
+);
+const manifestSchema = require(
+    path.resolve(testDir, '../../../Rhine-Music-Database/MusicBridge/plugins/sdk/manifest.schema.json'),
+);
 const manifest = require('../manifest.json');
 
 function makeMockBili() {
@@ -189,7 +195,11 @@ test('rymusic 统一搜索、链接解析、跨平台喜欢、本地混排歌单
         rhineModels.assertValid('userPlaylists', rhineModels.normalizePluginResult('userPlaylists', playlists));
         assert.equal(playlists.items.length, 2);
         assert.equal(playlists.items[0].id, pid);
+        assert.equal(playlists.items[0].owned, true);
+        assert.equal(playlists.items[0].dirId, '1');
         assert.equal(playlists.items[1].id, 'bili_fav_555');
+        assert.equal(playlists.items[1].owned, false);
+        assert.equal(playlists.items[1].dirId, undefined);
 
         // 测试跨平台替代音源：B 站失败且 alternative=true 时自动切到 YouTube
         const altPlayback = await runtime.dispatchNative('playback', [searchResult.items[0], 'hq', true]);
@@ -200,18 +210,23 @@ test('rymusic 统一搜索、链接解析、跨平台喜欢、本地混排歌单
     }
 });
 
-test('rymusic 支持 YouTube TV 设备码授权、令牌持久化与独立/双端账号状态', async () => {
+test('rymusic 支持 YouTube TV 设备码授权并经由 RMD secretState 持久化凭据', async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-yt-auth-'));
     let acceptedCookieJson = '';
     let pollCount = 0;
+    let persistedYtSecret = null;
     try {
-        const mockHost = {
-            manifest,
-            cookies: () => ({}),
-            env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }),
-            acceptCookies(value) {
-                acceptedCookieJson = value;
-            },
+        const makeHost = () => {
+            const secretState = {};
+            return {
+                manifest,
+                cookies: () => (persistedYtSecret ? { __ytOAuth: persistedYtSecret } : {}),
+                secretState: () => secretState,
+                env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }),
+                acceptCookies(value) {
+                    acceptedCookieJson = value;
+                },
+            };
         };
         const mockBiliUnauth = {
             async dispatchNative(operation) {
@@ -224,56 +239,82 @@ test('rymusic 支持 YouTube TV 设备码授权、令牌持久化与独立/双�
         };
         const mockYtAuth = {
             ...makeMockYt(),
-            async beginYoutubeDeviceAuth(_host, store) {
-                this._store = store;
+            async beginYoutubeDeviceAuth() {
                 return {
                     token: 'yt_dev_testtoken',
                     qrText: 'https://www.google.com/device?user_code=ABCD-EFGH',
-                    userCode: 'ABCD-EFGH',
                     pollIntervalMs: 3000,
                 };
             },
-            pollYoutubeDeviceAuth() {
+            pollYoutubeDeviceAuth(_token, host) {
                 pollCount += 1;
                 if (pollCount === 1) {
-                    return { code: 86101, status: 'waiting', message: '等待确认' };
+                    return { code: 801, status: 'waiting', message: '等待确认' };
                 }
-                this._store.writeYtOAuthTokens({
+                host.secretState().ytOAuth = {
                     access_token: 'ya29.test',
                     refresh_token: '1//test-refresh',
                     expiry_date: '2026-12-31T00:00:00.000Z',
-                });
+                };
                 return { code: 200, status: 'confirmed' };
             },
             cancelYoutubeDeviceAuth() {},
-            signOutYoutube(store) {
-                store.clearYtOAuthTokens();
+            signOutYoutube(host) {
+                host.secretState().ytOAuth = {};
             },
         };
 
-        const runtime = create(mockHost, {
+        const pollHost = makeHost();
+        const runtime1 = create(pollHost, {
             dataDir: tempDir,
             bili: mockBiliUnauth,
             yt: mockYtAuth,
         });
 
-        const begin = await runtime.dispatchNative('loginBegin', ['yt-device']);
+        const begin = await runtime1.dispatchNative('loginBegin', ['yt-device']);
         assert.equal(begin.token, 'yt_dev_testtoken');
         assert.match(begin.qrText, /google\.com\/device\?user_code=ABCD-EFGH/);
 
-        const waitRes = await runtime.dispatchNative('loginPoll', ['yt_dev_testtoken']);
+        const waitRes = await runtime1.dispatchNative('loginPoll', ['yt_dev_testtoken']);
         assert.equal(waitRes.status, 'waiting');
 
-        const okRes = await runtime.dispatchNative('loginPoll', ['yt_dev_testtoken']);
+        const okRes = await runtime1.dispatchNative('loginPoll', ['yt_dev_testtoken']);
         assert.equal(okRes.status, 'confirmed');
-        assert.match(acceptedCookieJson, /YT_OAUTH_AUTH=1/);
+        // 不再使用伪造 Cookie，也不在 dataDir 落盘 yt-oauth.json
+        assert.equal(acceptedCookieJson, '');
+        assert.equal(pollHost.secretState().ytOAuth?.refresh_token, '1//test-refresh');
+        const filesInDataDir = await fs.readdir(tempDir);
+        assert.equal(filesInDataDir.includes('yt-oauth.json'), false);
 
-        const ytOnlyAccount = await runtime.dispatchNative('account', []);
+        // 模拟 RMD 宿主将 responseSecrets.ytOAuth 持久化并在下次请求注入 cookies.__ytOAuth
+        persistedYtSecret = pollHost.secretState().ytOAuth;
+        const runtime2 = create(makeHost(), {
+            dataDir: tempDir,
+            bili: mockBiliUnauth,
+            yt: mockYtAuth,
+        });
+
+        const ytOnlyAccount = await runtime2.dispatchNative('account', []);
         rhineModels.assertValid('account', ytOnlyAccount);
-        assert.deepEqual(ytOnlyAccount, { uid: 'yt-oauth', nickname: 'YouTube 已授权' });
+        assert.match(ytOnlyAccount.uid, /^yt_[a-f0-9]{12}$/);
+        assert.equal(ytOnlyAccount.nickname, 'YouTube 已授权');
 
-        await runtime.dispatchNative('logout', []);
-        await assert.rejects(() => runtime.dispatchNative('account', []), { code: 401 });
+        // 模拟 RMD Host::logout 清除凭据后账号立即失效
+        const logoutHost = makeHost();
+        const runtime3 = create(logoutHost, {
+            dataDir: tempDir,
+            bili: mockBiliUnauth,
+            yt: mockYtAuth,
+        });
+        await runtime3.dispatchNative('logout', []);
+        persistedYtSecret = null;
+
+        const runtime4 = create(makeHost(), {
+            dataDir: tempDir,
+            bili: mockBiliUnauth,
+            yt: mockYtAuth,
+        });
+        await assert.rejects(() => runtime4.dispatchNative('account', []), { code: 401 });
     } finally {
         await fs.rm(tempDir, { recursive: true, force: true });
     }
@@ -540,6 +581,240 @@ test('rymusic 自动解析合集简介时间戳、拼接歌词并持久化磁盘
         const secondDoc = await runtime.dispatchNative('lyrics', [track]);
         assert.equal(fetcherCalls, 3);
         assert.deepEqual(secondDoc, firstDoc);
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+});
+
+test('rymusic 不同账号严格隔离本地歌单与喜欢，且不会重新标记所有者', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-iso-'));
+    try {
+        const makeRuntimeForUid = (uid) =>
+            create(
+                {
+                    manifest,
+                    cookies: () => ({ SESSDATA: `sess-${uid}`, DedeUserID: uid }),
+                    env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }),
+                },
+                {
+                    dataDir: tempDir,
+                    bili: {
+                        async dispatchNative(operation) {
+                            if (operation === 'userPlaylists') {
+                                return { items: [], rawCount: 0, total: 0, more: false };
+                            }
+                            return {};
+                        },
+                        async dispose() {},
+                    },
+                    yt: makeMockYt(),
+                },
+            );
+
+        const accountA = makeRuntimeForUid('11111');
+        const created = await accountA.dispatchNative('mutate', ['/playlist/create', { name: 'A 的私密歌单' }]);
+        rhineModels.assertValid('mutate', created);
+        assert.equal(created.item.creatorID, '11111');
+        assert.equal(created.item.owned, true);
+        assert.equal(created.item.dirId, '1');
+        await accountA.dispatchNative('mutate', ['/like', { id: 'yt_dQw4w9WgXcQ', like: true }]);
+
+        // 切换到账号 B：不能看到账号 A 的歌单或喜欢，也不能编辑/删除/读取账号 A 的歌单
+        const accountB = makeRuntimeForUid('22222');
+        const bPlaylists = await accountB.dispatchNative('userPlaylists', ['22222']);
+        rhineModels.assertValid('userPlaylists', rhineModels.normalizePluginResult('userPlaylists', bPlaylists));
+        assert.equal(bPlaylists.items.length, 0);
+
+        const bLiked = await accountB.dispatchNative('likedSongs', [0]);
+        assert.equal(bLiked.items.length, 0);
+
+        await assert.rejects(() => accountB.dispatchNative('detail', [{ kind: 'playlist', id: created.item.id }]), {
+            code: 404,
+        });
+        await assert.rejects(
+            () => accountB.dispatchNative('mutate', ['/playlist/name/update', { id: created.item.id, name: '篡改' }]),
+            { code: 404 },
+        );
+        await assert.rejects(() => accountB.dispatchNative('mutate', ['/playlist/delete', { id: created.item.id }]), {
+            code: 404,
+        });
+
+        // 切回账号 A，歌单所有者和内容完好无损
+        const aPlaylists = await accountA.dispatchNative('userPlaylists', ['11111']);
+        assert.equal(aPlaylists.items.length, 1);
+        assert.equal(aPlaylists.items[0].creatorID, '11111');
+        assert.equal(aPlaylists.items[0].title, 'A 的私密歌单');
+
+        // 确认落盘文件按账号分片，不存在共享的 rymusic-store.json
+        const files = await fs.readdir(tempDir);
+        assert.equal(files.includes('rymusic-store.json'), false);
+        assert.equal(files.includes('rymusic-store-11111.json'), true);
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+});
+
+test('rymusic 聚合搜索分页按 B 站 rawCount 推进，不跳过 B 站第 2 页', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-search-page-'));
+    const requestedBiliOffsets = [];
+    try {
+        const makeBiliSong = (index) => ({
+            provider: 'bilibili',
+            kind: 'song',
+            id: `BV1page000${String(index).padStart(2, '0')}`,
+            key: `bilibili:song:BV1page000${String(index).padStart(2, '0')}`,
+            title: `B 站曲目 ${index}`,
+            artist: 'UP 主',
+            artists: [{ id: '1', name: 'UP 主' }],
+            duration: 180000,
+        });
+        const mockBiliPaged = {
+            async dispatchNative(operation, args) {
+                if (operation === 'search') {
+                    const [, , offset] = args;
+                    requestedBiliOffsets.push(offset);
+                    const items = Array.from({ length: 20 }, (_, i) => makeBiliSong(offset + i + 1));
+                    return {
+                        items,
+                        rawCount: 20,
+                        total: 50,
+                        more: offset + 20 < 50,
+                    };
+                }
+                return {};
+            },
+            async dispose() {},
+        };
+        const mockYtTen = {
+            ...makeMockYt(),
+            async searchYoutube() {
+                return Array.from({ length: 10 }, (_, i) => ({
+                    provider: 'rymusic',
+                    kind: 'song',
+                    id: `yt_vid0000000${i}`,
+                    key: `rymusic:song:yt_vid0000000${i}`,
+                    title: `YT Song ${i}`,
+                    artist: 'YT Artist',
+                    artists: [{ id: 'yt_ch_1', name: 'YT Artist' }],
+                    duration: 200000,
+                    extensions: { platform: 'youtube', videoId: `vid0000000${i}` },
+                }));
+            },
+        };
+
+        const runtime = create(
+            { manifest, cookies: () => ({}), env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }) },
+            { dataDir: tempDir, bili: mockBiliPaged, yt: mockYtTen },
+        );
+
+        const page1 = await runtime.dispatchNative('search', ['测试', 'song', 0]);
+        rhineModels.assertValid('search', rhineModels.normalizePluginResult('search', page1));
+        assert.equal(page1.items.length, 30);
+        assert.equal(page1.rawCount, 20);
+        assert.equal(page1.more, true);
+
+        // 宿主按 offset += rawCount 推进到 20，请求 B 站第 2 页而非第 3 页
+        const nextOffset = 0 + page1.rawCount;
+        const page2 = await runtime.dispatchNative('search', ['测试', 'song', nextOffset]);
+        rhineModels.assertValid('search', rhineModels.normalizePluginResult('search', page2));
+        assert.equal(page2.items.length, 20);
+        assert.equal(page2.rawCount, 20);
+        assert.equal(page2.more, true);
+        assert.deepEqual(requestedBiliOffsets, [0, 20]);
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+});
+
+test('rymusic trackPage 与错误码严格遵循 SDK 模型且 manifest 通过主仓校验', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rymusic-sdk-'));
+    try {
+        assert.equal(manifestValidation.schemaProblem(manifest, manifestSchema), '');
+
+        const ncmTrack = {
+            provider: 'rymusic',
+            kind: 'song',
+            id: 'ncm_song_10086',
+            key: 'rymusic:song:ncm_song_10086',
+            title: '晴天',
+            artist: '周杰伦',
+            artists: [{ id: 'ncm_ar_6452', name: '周杰伦' }],
+            duration: 269000,
+            extensions: { platform: 'external', source: 'netease', sourceId: '10086' },
+        };
+        const mockExternal = {
+            async fetchNeteasePlaylist(id) {
+                return [
+                    {
+                        provider: 'rymusic',
+                        kind: 'playlist',
+                        id: `ncm_pl_${id}`,
+                        key: `rymusic:playlist:ncm_pl_${id}`,
+                        title: '网易云歌单',
+                        artist: '网易云用户',
+                        artists: [{ id: '', name: '网易云用户' }],
+                        trackCount: 1,
+                        owned: false,
+                    },
+                    [ncmTrack],
+                    [ncmTrack.id],
+                ];
+            },
+            async fetchNeteaseSong() {
+                return ncmTrack;
+            },
+            async fetchQqPlaylist(id) {
+                return [
+                    {
+                        provider: 'rymusic',
+                        kind: 'playlist',
+                        id: `qq_pl_${id}`,
+                        key: `rymusic:playlist:qq_pl_${id}`,
+                        title: 'QQ 歌单',
+                        artist: 'QQ 用户',
+                        artists: [{ id: '', name: 'QQ 用户' }],
+                        trackCount: 1,
+                        owned: false,
+                    },
+                    [ncmTrack],
+                    [ncmTrack.id],
+                ];
+            },
+            async fetchQqSong() {
+                return ncmTrack;
+            },
+        };
+
+        const runtime = create(
+            { manifest, cookies: () => ({}), env: () => ({ RHINE_RYMUSIC_DATA_DIR: tempDir }) },
+            { dataDir: tempDir, bili: makeMockBili(), yt: makeMockYt(), external: mockExternal },
+        );
+
+        for (const ref of [
+            { kind: 'playlist', id: 'ncm_pl_123' },
+            { kind: 'playlist', id: 'qq_pl_456' },
+            { kind: 'playlist', id: 'yt_pl_PL123' },
+            { kind: 'song', id: 'ncm_song_10086' },
+        ]) {
+            const page = await runtime.dispatchNative('trackPage', [ref, 0]);
+            rhineModels.assertValid('trackPage', rhineModels.normalizePluginResult('trackPage', page));
+            assert.equal(Array.isArray(page.items), true);
+            assert.ok(page.items.length >= 1);
+        }
+
+        await assert.rejects(() => runtime.dispatchNative('unknownOp', []), (error) => {
+            assert.equal(error.code, 400);
+            assert.equal(error.errorKey, 'provider.unsupported');
+            rhineModels.checks.error(error, 'error');
+            return true;
+        });
+
+        await assert.rejects(() => runtime.dispatchNative('mutate', ['/unsupported', {}]), (error) => {
+            assert.equal(error.code, 400);
+            assert.equal(error.errorKey, 'route.invalid');
+            rhineModels.checks.error(error, 'error');
+            return true;
+        });
     } finally {
         await fs.rm(tempDir, { recursive: true, force: true });
     }

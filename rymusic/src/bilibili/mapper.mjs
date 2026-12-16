@@ -345,7 +345,7 @@ export function mapCreatedFavFolderToPlaylist(folder, ownerMid, ownerName = '我
         cover: normalizeCoverUrl(folder?.cover),
         description: cleanText(folder?.intro).slice(0, 20000),
         trackCount: Number.isInteger(folder?.media_count) && folder.media_count >= 0 ? folder.media_count : 0,
-        owned: true,
+        owned: false,
         isDefault,
     };
 }

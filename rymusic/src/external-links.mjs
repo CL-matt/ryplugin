@@ -146,7 +146,8 @@ export async function fetchNeteasePlaylist(playlistId, fetchImpl = fetch) {
     );
     if (!response.ok) {
         throw Object.assign(new Error(`获取网易云歌单失败: HTTP ${response.status}`), {
-            code: response.status,
+            code: response.status >= 400 && response.status <= 599 ? response.status : 502,
+            upstreamHttpStatus: response.status,
         });
     }
     const payload = await response.json();
@@ -248,7 +249,8 @@ export async function fetchQqPlaylist(disstid, fetchImpl = fetch) {
     });
     if (!response.ok) {
         throw Object.assign(new Error(`获取 QQ 音乐歌单失败: HTTP ${response.status}`), {
-            code: response.status,
+            code: response.status >= 400 && response.status <= 599 ? response.status : 502,
+            upstreamHttpStatus: response.status,
         });
     }
     const payload = await response.json();
@@ -287,7 +289,8 @@ export async function fetchQqSong(songmid, fetchImpl = fetch) {
     });
     if (!response.ok) {
         throw Object.assign(new Error(`获取 QQ 音乐单曲失败: HTTP ${response.status}`), {
-            code: response.status,
+            code: response.status >= 400 && response.status <= 599 ? response.status : 502,
+            upstreamHttpStatus: response.status,
         });
     }
     const payload = await response.json();

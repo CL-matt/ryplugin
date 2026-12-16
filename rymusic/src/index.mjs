@@ -14,12 +14,14 @@ import { createLocalStore, getCachedTrack, rememberTracks } from './store.mjs';
 import {
     beginYoutubeDeviceAuth,
     cancelYoutubeDeviceAuth,
+    deriveYoutubeAccountUid,
     extractYoutubeVideoId,
     getYoutubeDescription,
     getYoutubeLyrics,
     getYoutubePlaylistDetail,
     getYoutubeTrack,
     pollYoutubeDeviceAuth,
+    readYtOAuthFromHost,
     resolveYoutubeLink,
     resolveYoutubeMv,
     resolveYoutubePlayback,
@@ -78,7 +80,7 @@ function adaptBiliEntity(entity) {
               name: artist?.name || 'UP 主',
           }))
         : [];
-    return {
+    const adapted = {
         ...entity,
         provider: PROVIDER,
         id,
@@ -90,6 +92,11 @@ function adaptBiliEntity(entity) {
             platform: 'bilibili',
         },
     };
+    if (kind === 'playlist') {
+        adapted.owned = false;
+        delete adapted.dirId;
+    }
+    return adapted;
 }
 
 function adaptBiliTrackRef(ref) {
@@ -141,6 +148,8 @@ export function create(host, options = {}) {
         pollYoutubeDeviceAuth,
         cancelYoutubeDeviceAuth,
         signOutYoutube,
+        readYtOAuthFromHost,
+        deriveYoutubeAccountUid,
         searchYoutube,
         getYoutubeTrack,
         getYoutubePlaylistDetail,
@@ -199,7 +208,7 @@ export function create(host, options = {}) {
     async function playTargetId(targetId, qualityId) {
         const raw = String(targetId || '').trim();
         if (raw.startsWith('yt_')) {
-            return yt.resolveYoutubePlayback(raw.slice(3), qualityId, host, store);
+            return yt.resolveYoutubePlayback(raw.slice(3), qualityId, host);
         }
         return bili.dispatchNative('playback', [
             { id: stripBiliId('song', raw) },
@@ -214,7 +223,8 @@ export function create(host, options = {}) {
             throw Object.assign(new Error('无法读取导入曲目的标题以匹配音源'), { code: 404 });
         }
 
-        const savedPreferred = store.getPreferredSource(track.id);
+        const ownerUid = currentOwnerUid();
+        const savedPreferred = store.getPreferredSource(track.id, ownerUid);
         if (savedPreferred && qualityId !== 'yt-first') {
             try {
                 return await playTargetId(savedPreferred.targetId, qualityId);
@@ -247,7 +257,7 @@ export function create(host, options = {}) {
             if (!matched?.extensions?.videoId) {
                 return null;
             }
-            return yt.resolveYoutubePlayback(matched.extensions.videoId, qualityId, host, store);
+            return yt.resolveYoutubePlayback(matched.extensions.videoId, qualityId, host);
         };
 
         const order = isYtFirst ? [tryYoutube, tryBilibili] : [tryBilibili, tryYoutube];
@@ -269,9 +279,26 @@ export function create(host, options = {}) {
         );
     }
 
+    function readYoutubeAuth() {
+        const reader = typeof yt.readYtOAuthFromHost === 'function' ? yt.readYtOAuthFromHost : readYtOAuthFromHost;
+        return reader(host);
+    }
+
     function currentOwnerUid() {
         const cookies = typeof host?.cookies === 'function' ? host.cookies() : {};
-        return String(cookies?.DedeUserID || 'local');
+        const biliUid = String(cookies?.DedeUserID || '').trim();
+        if (biliUid) {
+            return biliUid;
+        }
+        const ytAuth = readYoutubeAuth();
+        if (ytAuth) {
+            const derive =
+                typeof yt.deriveYoutubeAccountUid === 'function'
+                    ? yt.deriveYoutubeAccountUid
+                    : deriveYoutubeAccountUid;
+            return derive(ytAuth) || 'yt-oauth';
+        }
+        return 'guest';
     }
 
     const operations = {
@@ -312,10 +339,13 @@ export function create(host, options = {}) {
                 safeOffset === 0 ? yt.searchYoutube(query, kind, host) : Promise.resolve([]),
             ]);
 
-            const biliItems =
-                biliSettled.status === 'fulfilled'
-                    ? (biliSettled.value?.items || []).map(adaptBiliEntity)
-                    : [];
+            const biliPage = biliSettled.status === 'fulfilled' ? biliSettled.value : null;
+            const biliItems = biliPage ? (biliPage.items || []).map(adaptBiliEntity) : [];
+            const biliRawCount =
+                Number.isInteger(biliPage?.rawCount) && biliPage.rawCount >= 0
+                    ? biliPage.rawCount
+                    : biliItems.length;
+            const biliMore = Boolean(biliPage?.more) && biliRawCount > 0;
             const ytItems = ytSettled.status === 'fulfilled' ? ytSettled.value || [] : [];
             const combined = interleave(biliItems, ytItems);
             rememberTracks(combined);
@@ -324,11 +354,18 @@ export function create(host, options = {}) {
                 throw biliSettled.reason;
             }
             const biliTotal =
-                biliSettled.status === 'fulfilled' && Number.isInteger(biliSettled.value?.total)
-                    ? biliSettled.value.total
-                    : biliItems.length;
-            const total = biliTotal + ytItems.length;
-            return makePage(combined, safeOffset, total, combined.length);
+                biliPage && Number.isInteger(biliPage.total) && biliPage.total >= 0
+                    ? biliPage.total
+                    : safeOffset + biliItems.length;
+            // rawCount 按 B 站上游实际消费条目推进，避免首页混入 YouTube 条目后导致下一页跳过 B 站第 2 页。
+            const rawCount = biliRawCount > 0 ? biliRawCount : ytItems.length;
+            const total = Math.max(biliTotal + ytItems.length, safeOffset + combined.length);
+            return {
+                items: combined,
+                rawCount,
+                total,
+                more: biliMore,
+            };
         },
 
         async suggest(text) {
@@ -399,7 +436,7 @@ export function create(host, options = {}) {
                 const ytCandidates =
                     ytSettled.status === 'fulfilled' ? (ytSettled.value || []).slice(0, 3) : [];
 
-                const savedPreferred = store.getPreferredSource(track.id);
+                const savedPreferred = store.getPreferredSource(track.id, currentOwnerUid());
                 const tagged = [...biliCandidates, ...ytCandidates].map((candidate) => ({
                     ...candidate,
                     extensions: {
@@ -452,13 +489,24 @@ export function create(host, options = {}) {
             const id = String(ref?.id || '').trim();
             if (kind === 'playlist' && id.startsWith('ncm_pl_')) {
                 const detail = await ext.fetchNeteasePlaylist(id.slice(7));
-                rememberTracks(detail[1]);
-                return detail;
+                const all = Array.isArray(detail?.[1]) ? detail[1] : [];
+                rememberTracks(all);
+                const slice = all.slice(safeOffset, safeOffset + PAGE_SIZE);
+                return makePage(slice, safeOffset, all.length, slice.length);
             }
             if (kind === 'playlist' && id.startsWith('qq_pl_')) {
                 const detail = await ext.fetchQqPlaylist(id.slice(6));
-                rememberTracks(detail[1]);
-                return detail;
+                const all = Array.isArray(detail?.[1]) ? detail[1] : [];
+                rememberTracks(all);
+                const slice = all.slice(safeOffset, safeOffset + PAGE_SIZE);
+                return makePage(slice, safeOffset, all.length, slice.length);
+            }
+            if (kind === 'playlist' && id.startsWith('yt_pl_')) {
+                const detail = await yt.getYoutubePlaylistDetail(id.slice(6), host);
+                const all = Array.isArray(detail?.[1]) ? detail[1] : [];
+                rememberTracks(all);
+                const slice = all.slice(safeOffset, safeOffset + PAGE_SIZE);
+                return makePage(slice, safeOffset, all.length, slice.length);
             }
             if (id.startsWith('ncm_song_') || id.startsWith('qq_song_')) {
                 const track = await resolveSingleTrack(id);
@@ -477,7 +525,7 @@ export function create(host, options = {}) {
                 const ytCandidates =
                     ytSettled.status === 'fulfilled' ? (ytSettled.value || []).slice(0, 3) : [];
 
-                const savedPreferred = store.getPreferredSource(track.id);
+                const savedPreferred = store.getPreferredSource(track.id, currentOwnerUid());
                 const tagged = [...biliCandidates, ...ytCandidates].map((candidate) => ({
                     ...candidate,
                     extensions: {
@@ -492,7 +540,8 @@ export function create(host, options = {}) {
                 }
                 const list = tagged.length > 0 ? tagged : [track];
                 rememberTracks(list);
-                return [track, list, list.map((item) => item.id)];
+                const slice = list.slice(safeOffset, safeOffset + PAGE_SIZE);
+                return makePage(slice, safeOffset, list.length, slice.length);
             }
             if (kind === 'playlist' && id.startsWith('local_pl_')) {
                 const detail = store.getPlaylistDetail(id, currentOwnerUid());
@@ -518,7 +567,7 @@ export function create(host, options = {}) {
         async playback(ref, qualityId = 'hq', alternative = false) {
             const id = String(ref?.id || '').trim();
             if (ref?.extensions?.preferredFor && id) {
-                store.setPreferredSource(ref.extensions.preferredFor, id, ref.title || '');
+                store.setPreferredSource(ref.extensions.preferredFor, id, ref.title || '', currentOwnerUid());
             }
             if (
                 id.startsWith('ncm_song_') ||
@@ -535,12 +584,12 @@ export function create(host, options = {}) {
                         .catch(() => []);
                     const matched = pickBestMatchedTrack(ytTracks, ref, 'studio');
                     if (matched?.extensions?.videoId) {
-                        return await yt.resolveYoutubePlayback(matched.extensions.videoId, qualityId, host, store);
+                        return await yt.resolveYoutubePlayback(matched.extensions.videoId, qualityId, host);
                     }
                 }
                 if (isYoutube) {
                     const videoId = id.startsWith('yt_') ? id.slice(3) : ref?.extensions?.videoId;
-                    return await yt.resolveYoutubePlayback(videoId, qualityId, host, store);
+                    return await yt.resolveYoutubePlayback(videoId, qualityId, host);
                 }
                 return await bili.dispatchNative('playback', [
                     adaptBiliTrackRef(ref),
@@ -566,7 +615,7 @@ export function create(host, options = {}) {
                     const ytTracks = await yt.searchYoutube(query, 'song', host).catch(() => []);
                     const candidate = pickBestMatchedTrack(ytTracks, ref, 'studio');
                     if (candidate?.extensions?.videoId) {
-                        return yt.resolveYoutubePlayback(candidate.extensions.videoId, qualityId, host, store);
+                        return yt.resolveYoutubePlayback(candidate.extensions.videoId, qualityId, host);
                     }
                 }
                 throw primaryError;
@@ -675,35 +724,57 @@ export function create(host, options = {}) {
         },
 
         async account() {
-            const hasYtAuth = Boolean(store.readYtOAuthTokens?.());
-            try {
-                const biliAcc = await bili.dispatchNative('account', []);
-                return {
-                    uid: biliAcc.uid,
-                    nickname: hasYtAuth ? `${biliAcc.nickname} · YT` : biliAcc.nickname,
-                };
-            } catch (error) {
-                if (hasYtAuth) {
-                    return { uid: 'yt-oauth', nickname: 'YouTube 已授权' };
+            const ytAuth = readYoutubeAuth();
+            const hasYtAuth = Boolean(ytAuth);
+            const cookies = typeof host?.cookies === 'function' ? host.cookies() : {};
+            const hasBiliCookie = Boolean(cookies?.SESSDATA);
+            if (hasBiliCookie) {
+                try {
+                    const biliAcc = await bili.dispatchNative('account', []);
+                    return {
+                        uid: String(biliAcc.uid).slice(0, 200),
+                        nickname: (hasYtAuth ? `${biliAcc.nickname} · YT` : biliAcc.nickname).slice(0, 200),
+                    };
+                } catch (error) {
+                    if (hasYtAuth) {
+                        const derive =
+                            typeof yt.deriveYoutubeAccountUid === 'function'
+                                ? yt.deriveYoutubeAccountUid
+                                : deriveYoutubeAccountUid;
+                        return { uid: derive(ytAuth) || 'yt-oauth', nickname: 'YouTube 已授权' };
+                    }
+                    throw error;
                 }
-                throw error;
             }
+            if (hasYtAuth) {
+                const derive =
+                    typeof yt.deriveYoutubeAccountUid === 'function'
+                        ? yt.deriveYoutubeAccountUid
+                        : deriveYoutubeAccountUid;
+                return { uid: derive(ytAuth) || 'yt-oauth', nickname: 'YouTube 已授权' };
+            }
+            throw Object.assign(new Error('未登录或登录已失效'), {
+                code: 401,
+                authExpired: true,
+            });
         },
 
-        async loginBegin(method) {
+        async loginBegin(method = 'qr') {
             if (method === 'yt-device') {
-                return yt.beginYoutubeDeviceAuth(host, store);
+                return yt.beginYoutubeDeviceAuth(host);
             }
-            return bili.dispatchNative('loginBegin', [method]);
+            if (!method || method === 'qr') {
+                return bili.dispatchNative('loginBegin', [method]);
+            }
+            throw Object.assign(new Error(`不支持的登录方式: ${method}`), {
+                code: 400,
+                errorKey: 'login.unsupported-method',
+            });
         },
 
         async loginPoll(token) {
             if (String(token || '').startsWith('yt_dev_')) {
-                const result = yt.pollYoutubeDeviceAuth(token);
-                if (result.status === 'confirmed' && typeof host?.acceptCookies === 'function') {
-                    host.acceptCookies(JSON.stringify(['YT_OAUTH_AUTH=1; Path=/; Domain=.youtube.com']));
-                }
-                return result;
+                return yt.pollYoutubeDeviceAuth(token, host);
             }
             return bili.dispatchNative('loginPoll', [token]);
         },
@@ -717,20 +788,26 @@ export function create(host, options = {}) {
         },
 
         async logout() {
-            yt.signOutYoutube?.(store);
+            yt.signOutYoutube?.(host);
             return bili.dispatchNative('logout', []);
         },
 
         async userPlaylists(uid) {
-            const ownerUid = String(uid || currentOwnerUid());
-            const localPlaylists = store.getPlaylists(ownerUid);
+            const ownerUid = currentOwnerUid();
+            const requestedUid = String(uid || '').trim();
+            const localPlaylists =
+                !requestedUid || requestedUid === ownerUid ? store.getPlaylists(ownerUid) : [];
+            const cookies = typeof host?.cookies === 'function' ? host.cookies() : {};
+            const biliUid = String(cookies?.DedeUserID || (/^\d+$/.test(requestedUid) ? requestedUid : '')).trim();
             let biliPlaylists = [];
-            try {
-                const page = await bili.dispatchNative('userPlaylists', [ownerUid]);
-                biliPlaylists = (page?.items || []).map(adaptBiliEntity);
-            } catch (biliPlaylistError) {
-                if (biliPlaylistError?.name === 'AbortError') {
-                    throw biliPlaylistError;
+            if (biliUid) {
+                try {
+                    const page = await bili.dispatchNative('userPlaylists', [biliUid]);
+                    biliPlaylists = (page?.items || []).map(adaptBiliEntity);
+                } catch (biliPlaylistError) {
+                    if (biliPlaylistError?.name === 'AbortError') {
+                        throw biliPlaylistError;
+                    }
                 }
             }
             const items = [...localPlaylists, ...biliPlaylists];
@@ -738,16 +815,16 @@ export function create(host, options = {}) {
         },
 
         async likedIDs() {
-            return store.getLikedIds();
+            return store.getLikedIds(currentOwnerUid());
         },
 
         async likedState(ids) {
-            return store.getLikedState(ids);
+            return store.getLikedState(ids, currentOwnerUid());
         },
 
         async likedSongs(offset = 0) {
             const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
-            const all = store.getLikedTracks();
+            const all = store.getLikedTracks(currentOwnerUid());
             const slice = all.slice(safeOffset, safeOffset + PAGE_SIZE);
             return makePage(slice, safeOffset, all.length, slice.length);
         },
@@ -777,7 +854,7 @@ export function create(host, options = {}) {
         async mutate(route, values = {}) {
             const ownerUid = currentOwnerUid();
             if (route === '/like') {
-                return store.setLiked(values.id, Boolean(values.like), resolveSingleTrack);
+                return store.setLiked(values.id, Boolean(values.like), resolveSingleTrack, ownerUid);
             }
             if (route === '/playlist/create') {
                 return store.createPlaylist(values.name, ownerUid);
@@ -786,7 +863,7 @@ export function create(host, options = {}) {
                 return store.renamePlaylist(values.id, values.name, ownerUid);
             }
             if (route === '/playlist/delete') {
-                return store.deletePlaylist(values.id);
+                return store.deletePlaylist(values.id, ownerUid);
             }
             if (route === '/playlist/tracks') {
                 return store.updatePlaylistTracks(
@@ -794,9 +871,13 @@ export function create(host, options = {}) {
                     values.tracks,
                     values.op === 'del' ? 'del' : 'add',
                     resolveSingleTrack,
+                    ownerUid,
                 );
             }
-            throw Object.assign(new Error(`不支持的变更路由: ${route}`), { code: 501 });
+            throw Object.assign(new Error(`不支持的变更路由: ${route}`), {
+                code: 400,
+                errorKey: 'route.invalid',
+            });
         },
 
         async capabilities() {
@@ -806,9 +887,19 @@ export function create(host, options = {}) {
 
     return {
         async dispatchNative(operation, args = []) {
+            const declared = manifest?.operations;
+            if (declared && !declared[operation]) {
+                throw Object.assign(new Error(`不支持的操作: ${operation}`), {
+                    code: 400,
+                    errorKey: 'provider.unsupported',
+                });
+            }
             const handler = operations[operation];
             if (!handler) {
-                throw Object.assign(new Error(`不支持的操作: ${operation}`), { code: 501 });
+                throw Object.assign(new Error(`不支持的操作: ${operation}`), {
+                    code: 400,
+                    errorKey: 'provider.unsupported',
+                });
             }
             return handler(...args);
         },
